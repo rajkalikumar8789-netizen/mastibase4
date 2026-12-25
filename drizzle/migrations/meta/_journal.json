@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798175187974,
+      "tag": "0000_masti_app_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798175209106,
+      "tag": "0001_private_uploads_bucket_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798175230747,
+      "tag": "0002_secure_user_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798175276746,
+      "tag": "0003_optimize_user_roles_policy",
+      "breakpoints": true
+    }
+  ]
+}
