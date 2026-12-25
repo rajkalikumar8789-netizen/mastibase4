@@ -2,6 +2,7 @@
 - [ ] Confirm the first public deployment at `https://mastibase4.lovable.app`; publishing and reachability still need verification.
 - [ ] Add `mastibase4.lovable.app` to the existing Firebase Authentication authorized domains before testing sign-in.
 - [ ] Restore the original app users, media, and uploads when an export is provided; the attached ZIP contains source code, not those records.
+- [ ] Audit each user's saved old Masti Base server URL and migrate only confirmed old-host values to `https://mastibase4.lovable.app`, preserving all other user data; confirm which user URL setting is meant first.
 - [ ] Verify and fix concurrent Masti Video social saves; check published read/stream performance without changing the UI or live records.
 - [ ] Re-run quick and deep security scans, fix all active findings, and keep Firebase as the login provider.
 - [ ] Restore reward credits for server-verified views at the configured rate; keep payout requests manual and admin-paid.

@@ -12,6 +12,22 @@ export const DEFAULT_MASTI_CLOUD_URL = PUBLIC_SERVER_URL;
 export const DEFAULT_MASTI_API_KEY = '';
 export const MASTER_ADMIN_EMAIL = '';
 
+const LEGACY_MASTI_BASE_HOSTS = new Set([
+  'masti-base2.lovable.app',
+  'masti-base.lovable.app',
+  'masti-basen.lovable.app',
+]);
+
+const migratedMastiBaseUrl = (url: string): string | null => {
+  try {
+    return LEGACY_MASTI_BASE_HOSTS.has(new URL(url).hostname.toLowerCase())
+      ? PUBLIC_SERVER_URL
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 const isStaleOrDeadHost = (url: string): boolean => {
   const lower = url.toLowerCase();
   return (
@@ -38,6 +54,11 @@ export const getApiBaseUrl = (): string => {
     const custom = localStorage.getItem('mb_custom_server_url')?.trim();
     if (custom) {
       const normalized = custom.replace(/\/+$/, '');
+      const migrated = migratedMastiBaseUrl(normalized);
+      if (migrated) {
+        localStorage.setItem('mb_custom_server_url', migrated);
+        return migrated;
+      }
       if (isStaleOrDeadHost(normalized) || normalized === window.location.origin) {
         localStorage.removeItem('mb_custom_server_url');
       } else {

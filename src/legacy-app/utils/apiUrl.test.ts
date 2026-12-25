@@ -10,18 +10,22 @@ describe('apiUrl & safe JSON response handling', () => {
     }
   });
 
-  it('clears stale masti-base.lovable.app custom server URL so requests stay same-origin', () => {
-    localStorage.setItem('mb_custom_server_url', 'https://masti-base.lovable.app');
-    expect(getApiBaseUrl()).toBe('');
-    expect(localStorage.getItem('mb_custom_server_url')).toBeNull();
-    expect(apiUrl('/api/v1/media?limit=100')).toBe('/api/v1/media?limit=100');
+  it.each([
+    'https://masti-base2.lovable.app',
+    'https://masti-base.lovable.app',
+    'https://masti-basen.lovable.app',
+  ])('migrates the saved legacy host %s to mastibase4 without clearing it', (legacyUrl) => {
+    localStorage.setItem('mb_custom_server_url', legacyUrl);
+    expect(getApiBaseUrl()).toBe(PUBLIC_SERVER_URL);
+    expect(localStorage.getItem('mb_custom_server_url')).toBe(PUBLIC_SERVER_URL);
+    expect(apiUrl('/api/v1/media?limit=100')).toBe(`${PUBLIC_SERVER_URL}/api/v1/media?limit=100`);
   });
 
-  it('uses mastibase4 as the public server URL and drops a saved old masti-basen URL', () => {
+  it('keeps an unrelated custom server URL unchanged', () => {
     expect(PUBLIC_SERVER_URL).toBe('https://mastibase4.lovable.app');
-    localStorage.setItem('mb_custom_server_url', 'https://masti-basen.lovable.app');
-    expect(getApiBaseUrl()).toBe('');
-    expect(localStorage.getItem('mb_custom_server_url')).toBeNull();
+    localStorage.setItem('mb_custom_server_url', 'https://my-custom-server.example');
+    expect(getApiBaseUrl()).toBe('https://my-custom-server.example');
+    expect(localStorage.getItem('mb_custom_server_url')).toBe('https://my-custom-server.example');
   });
 
   it('falls back to same-origin path and clears unreachable custom server URL on network failure', async () => {
