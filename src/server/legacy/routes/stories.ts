@@ -196,9 +196,12 @@ router.post(['/', '/upload', '/create'], authenticate, acceptStoryUpload, async 
 
     if (uploadedFile) {
       const mime = String(uploadedFile.mimetype || '').toLowerCase();
-      if (mime.startsWith('video/')) mediaType = 'video';
-      else if (mime.startsWith('image/')) mediaType = 'image';
-      else {
+      const origExt = String(uploadedFile.filename || uploadedFile.originalname || '').toLowerCase();
+      if (mime.startsWith('video/') || /\.(mp4|mov|webm|m4v|3gp|mkv)$/.test(origExt)) {
+        mediaType = 'video';
+      } else if (mime.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/.test(origExt)) {
+        mediaType = 'image';
+      } else {
         return res.status(400).json({ success: false, error: 'Story must be an image or video file' });
       }
       storedName = uploadedFile.filename;
