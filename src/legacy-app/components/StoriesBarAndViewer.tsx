@@ -62,6 +62,7 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
   const [progress, setProgress] = useState<number>(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const [showViewersList, setShowViewersList] = useState(false);
   const [insightsTab, setInsightsTab] = useState<'viewers' | 'insights'>('insights');
   const [replyText, setReplyText] = useState('');
@@ -240,12 +241,29 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
     return () => clearInterval(timer);
   }, [activeStory?.id, activeStory?.mediaType, isPaused, showViewersList, goNext]);
 
-  // Video play/pause sync
+  // Reset video error on story change
+  useEffect(() => {
+    setVideoError(false);
+  }, [activeStory?.id]);
+
+  // Video play/pause sync (preserve audio; fall back to muted only if browser blocks autoplay)
   useEffect(() => {
     const el = videoRef.current;
     if (!el || activeStory?.mediaType !== 'video') return;
-    if (isPaused || showViewersList) el.pause();
-    else el.play().catch(() => {});
+    if (isPaused || showViewersList) {
+      el.pause();
+      return;
+    }
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        if (!el.muted) {
+          el.muted = true;
+          setIsMuted(true);
+          el.play().catch(() => {});
+        }
+      });
+    }
   }, [isPaused, showViewersList, activeStory?.id, activeStory?.mediaType]);
 
   // Keyboard shortcuts
@@ -412,7 +430,8 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
     if (filePreview) URL.revokeObjectURL(filePreview);
     setSelectedFile(f);
     setFilePreview(URL.createObjectURL(f));
-    setMediaTypeInput(f.type.startsWith('video/') ? 'video' : 'image');
+    const isVid = f.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|3gp|mkv)$/i.test(f.name);
+    setMediaTypeInput(isVid ? 'video' : 'image');
   };
 
   const handleOpenAddModal = () => {
@@ -588,21 +607,31 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
             {/* Media Background */}
             <div className="absolute inset-0 flex items-center justify-center bg-black">
               {activeStory.mediaType === 'video' ? (
-                <video
-                  ref={videoRef}
-                  src={resolveMediaUrl(activeStory.mediaUrl)}
-                  autoPlay
-                  playsInline
-                  muted={isMuted}
-                  onTimeUpdate={(e) => {
-                    const v = e.currentTarget;
-                    if (v.duration && Number.isFinite(v.duration)) {
-                      setProgress(Math.min(100, (v.currentTime / v.duration) * 100));
-                    }
-                  }}
-                  onEnded={goNext}
-                  className="w-full h-full object-contain"
-                />
+                videoError ? (
+                  <div className="px-6 text-center space-y-2">
+                    <Film className="w-8 h-8 text-pink-400 mx-auto" />
+                    <p className="text-xs text-white/80">Video load nahi hua. Please dobara try karein.</p>
+                  </div>
+                ) : (
+                  <video
+                    key={activeStory.id}
+                    ref={videoRef}
+                    src={resolveMediaUrl(activeStory.mediaUrl)}
+                    autoPlay
+                    playsInline
+                    preload="auto"
+                    muted={isMuted}
+                    onError={() => setVideoError(true)}
+                    onTimeUpdate={(e) => {
+                      const v = e.currentTarget;
+                      if (v.duration && Number.isFinite(v.duration)) {
+                        setProgress(Math.min(100, (v.currentTime / v.duration) * 100));
+                      }
+                    }}
+                    onEnded={goNext}
+                    className="w-full h-full object-contain bg-black"
+                  />
+                )
               ) : (
                 <img
                   src={resolveMediaUrl(activeStory.mediaUrl)}
@@ -894,34 +923,46 @@ export const StoriesBarAndViewer: React.FC<StoriesBarAndViewerProps> = ({
               </div>
 
               {uploadMode === 'file' ? (
-                <label className="block rounded-xl border-2 border-dashed border-slate-700 hover:border-pink-500/70 bg-slate-950/60 p-4 text-center cursor-pointer transition-colors">
-                  <input
-                    type="file"
-                    accept="image/*,video/*"
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
+                <div className="rounded-xl border-2 border-dashed border-slate-700 hover:border-pink-500/70 bg-slate-950/60 p-4 text-center transition-colors">
                   {filePreview ? (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {mediaTypeInput === 'video' ? (
-                        <video src={filePreview} controls className="max-h-48 mx-auto rounded-lg" />
+                        <video
+                          src={filePreview}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full max-h-52 mx-auto rounded-lg bg-black object-contain"
+                        />
                       ) : (
-                        <img src={filePreview} alt="Preview" className="max-h-48 mx-auto rounded-lg object-contain" />
+                        <img src={filePreview} alt="Preview" className="max-h-52 mx-auto rounded-lg object-contain" />
                       )}
-                      <p className="text-[11px] text-emerald-400 font-medium truncate">
-                        {selectedFile?.name} (Click to change)
-                      </p>
+                      <label className="inline-flex items-center justify-center gap-1.5 text-[11px] text-emerald-400 hover:text-emerald-300 font-medium truncate max-w-full cursor-pointer">
+                        <input
+                          type="file"
+                          accept="image/*,video/*"
+                          onChange={handleFileChange}
+                          className="hidden"
+                        />
+                        <span>{selectedFile?.name} (Click to change)</span>
+                      </label>
                     </div>
                   ) : (
-                    <div className="py-5 space-y-2">
+                    <label className="block py-5 space-y-2 cursor-pointer">
+                      <input
+                        type="file"
+                        accept="image/*,video/*"
+                        onChange={handleFileChange}
+                        className="hidden"
+                      />
                       <div className="w-12 h-12 mx-auto rounded-full bg-gradient-to-tr from-pink-500/20 to-orange-400/20 border border-pink-500/30 flex items-center justify-center">
                         <UploadCloud className="w-6 h-6 text-pink-400" />
                       </div>
                       <p className="text-xs font-semibold text-white">Choose Image or Video</p>
                       <p className="text-[11px] text-slate-400">JPG, PNG, WEBP, MP4, MOV supported</p>
-                    </div>
+                    </label>
                   )}
-                </label>
+                </div>
               ) : (
                 <div className="space-y-2.5">
                   <input
