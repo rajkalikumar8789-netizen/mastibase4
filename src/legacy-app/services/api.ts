@@ -1309,7 +1309,149 @@ export const api = {
       headers: getAuthHeaders()
     });
     return parseSafeJson(res);
-  }
+  },
+
+  // ---------------- STORIES (Instagram-style 24h stories with pink-orange DP rings) ---------------- //
+  getStories: async (viewerId?: string) => {
+    const qs = viewerId ? `?viewerId=${encodeURIComponent(viewerId)}` : '';
+    const res = await apiFetch(`/api/v1/stories${qs}`, {
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  getUserStories: async (userIdOrEmail: string, viewerId?: string) => {
+    const qs = viewerId ? `?viewerId=${encodeURIComponent(viewerId)}` : '';
+    const res = await apiFetch(`/api/v1/stories/user/${encodeURIComponent(userIdOrEmail)}${qs}`, {
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  createStory: async (payload: {
+    file?: File;
+    mediaUrl?: string;
+    mediaType?: 'image' | 'video';
+    caption?: string;
+    textOverlay?: string;
+    durationSec?: number;
+  }) => {
+    if (payload.file) {
+      const form = new FormData();
+      form.append('file', payload.file);
+      if (payload.caption) form.append('caption', payload.caption);
+      if (payload.textOverlay) form.append('textOverlay', payload.textOverlay);
+      if (payload.durationSec) form.append('durationSec', String(payload.durationSec));
+      if (payload.mediaType) form.append('mediaType', payload.mediaType);
+      const res = await apiFetch('/api/v1/stories', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: form,
+      });
+      return parseSafeJson(res);
+    }
+    const res = await apiFetch('/api/v1/stories', {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        mediaUrl: payload.mediaUrl,
+        mediaType: payload.mediaType,
+        caption: payload.caption,
+        textOverlay: payload.textOverlay,
+        durationSec: payload.durationSec,
+      }),
+    });
+    return parseSafeJson(res);
+  },
+
+  markStoryViewed: async (storyId: string, viewer?: { viewerId?: string; viewerName?: string; viewerAvatar?: string }) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}/view`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(viewer || {}),
+    });
+    return parseSafeJson(res);
+  },
+
+  toggleStoryLike: async (storyId: string) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}/like`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
+    return parseSafeJson(res);
+  },
+
+  deleteStory: async (storyId: string) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return parseSafeJson(res);
+  },
+
+  getStoryInsights: async (storyId: string) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}/insights`, {
+      headers: getAuthHeaders(),
+    });
+    return parseSafeJson(res);
+  },
+
+  reactToStory: async (storyId: string, emoji: string) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}/react`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ emoji }),
+    });
+    return parseSafeJson(res);
+  },
+
+  replyToStory: async (storyId: string, text: string) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}/reply`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text }),
+    });
+    return parseSafeJson(res);
+  },
+
+  shareStory: async (storyId: string) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}/share`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
+    return parseSafeJson(res);
+  },
+
+  recordStoryStickerInteraction: async (storyId: string) => {
+    const res = await apiFetch(`/api/v1/stories/${encodeURIComponent(storyId)}/sticker-interaction`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
+    return parseSafeJson(res);
+  },
+
+  // ---------------- PER-USER PROFESSIONAL DASHBOARD ---------------- //
+  getCreatorDashboard: async (userId?: string, days: 7 | 30 | 90 = 30) => {
+    const target = userId
+      ? `/api/v1/dashboard/${encodeURIComponent(userId)}?days=${days}`
+      : `/api/v1/dashboard/me?days=${days}`;
+    const res = await apiFetch(target, {
+      headers: getAuthHeaders(),
+    });
+    return parseSafeJson(res);
+  },
 };
 
 
