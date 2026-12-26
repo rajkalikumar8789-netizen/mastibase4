@@ -1343,9 +1343,11 @@ export const api = {
       if (payload.textOverlay) form.append('textOverlay', payload.textOverlay);
       if (payload.durationSec) form.append('durationSec', String(payload.durationSec));
       if (payload.mediaType) form.append('mediaType', payload.mediaType);
+      const headers = getAuthHeaders();
+      delete headers['Content-Type'];
       const res = await apiFetch('/api/v1/stories', {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers,
         body: form,
       });
       return parseSafeJson(res);
