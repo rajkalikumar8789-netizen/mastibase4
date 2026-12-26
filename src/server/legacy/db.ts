@@ -9,7 +9,7 @@ bcrypt.setRandomFallback((n: number) => {
 });
 import { v4 as uuidv4 } from 'uuid';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { User, MediaFile, ApiKey, Like, Save, Comment, Share, Follow, ChatMessage, Notification, SearchHistoryItem, ReportItem, SupportTicket, PayoutTransaction, TransactionHistoryEntry, MonetizationData, VideoFeedItem, AdMobConfig, WatchEvent, PayoutBankKycDetails, PayoutMethod, PanVerificationStatus, ChallengeStatus, ChallengeTargetMode, ChallengeVideoProgress, CreatorChallenge, CreatorChallengeProgress, ChallengeViewEvent, WalletTransaction } from '@/legacy-app/types';
+import { User, MediaFile, ApiKey, Like, Save, Comment, Share, Follow, ChatMessage, Notification, SearchHistoryItem, ReportItem, SupportTicket, PayoutTransaction, TransactionHistoryEntry, MonetizationData, VideoFeedItem, AdMobConfig, WatchEvent, PayoutBankKycDetails, PayoutMethod, PanVerificationStatus, ChallengeStatus, ChallengeTargetMode, ChallengeVideoProgress, CreatorChallenge, CreatorChallengeProgress, ChallengeViewEvent, WalletTransaction, StoryItem, StoryGroup, STORY_RING_GRADIENT } from '@/legacy-app/types';
 import { buildQualityOptions, buildAdaptiveStreamMeta } from './services/videoQuality';
 import {
   buildUserInterestProfile,
@@ -90,6 +90,7 @@ interface DatabaseSchema {
   challenge_view_events: ChallengeViewEvent[];
   verified_watch_sessions?: Array<{ tokenHash: string; mediaId: string; viewerId: string; startedAt: number; expiresAt: number }>;
   wallet_transactions: WalletTransaction[];
+  stories: StoryItem[];
   revoked_api_keys?: string[];
   revoked_internal_tokens?: Array<{ tokenHash: string; expiresAt: number }>;
   admob_config?: AdMobConfig;
@@ -121,6 +122,7 @@ class Database {
     challenge_view_events: [],
     verified_watch_sessions: [],
     wallet_transactions: [],
+    stories: [],
     revoked_api_keys: [],
     revoked_internal_tokens: [],
     admob_config: {
@@ -6134,6 +6136,7 @@ class Database {
 
       const username = u.username || (u.email ? u.email.split('@')[0] : `user_${u.id.slice(0, 6)}`);
 
+      const storyMeta = this.getStoryMetaForUser(u.id);
       return {
         id: u.id,
         name: u.name,
@@ -6156,7 +6159,11 @@ class Database {
         bio: (u as any).bio || '',
         monetization: this.getMonetizationData(u.id),
         socialLinks: (u as any).socialLinks || {},
-        createdAt: u.createdAt
+        createdAt: u.createdAt,
+        hasActiveStory: storyMeta.hasActiveStory,
+        activeStoryCount: storyMeta.activeStoryCount,
+        hasUnviewedStory: storyMeta.hasUnviewedStory,
+        storyRingColors: storyMeta.storyRingColors
       };
     });
   }
@@ -6757,6 +6764,7 @@ class Database {
           followersCount: meta.followersCount,
           followingCount: meta.followingCount,
           isVerified: Boolean(meta.creator?.isVerified),
+          ...this.getStoryMetaForUser(meta.creator?.id || video.userId, currentUserId),
         },
         social: {
           likes: likesCount,
@@ -8125,6 +8133,705 @@ class Database {
     return (this.data.wallet_transactions || [])
       .filter(tx => aliases.has(String(tx.userId || '').toLowerCase()))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }
+
+  // ---------------- STORIES (24H EPHEMERAL WITH PINK-ORANGE DP RINGS) ---------------- //
+  private getActiveStoryRecords(nowMs: number = Date.now()): StoryItem[] {
+    if (!Array.isArray(this.data.stories)) {
+      this.data.stories = [];
+      return [];
+    }
+    return this.data.stories.filter(s => {
+      const exp = Date.parse(s.expiresAt);
+      return Number.isFinite(exp) && exp > nowMs;
+    });
+  }
+
+  private decorateStory(story: StoryItem, viewerId?: string): StoryItem {
+    const viewerCanon = viewerId ? this.resolveCanonicalUserId(viewerId) : undefined;
+    const viewers = Array.isArray(story.viewers) ? story.viewers : [];
+    const likes = Array.isArray(story.likes) ? story.likes : [];
+    const reactions = Array.isArray((story as any).reactions) ? (story as any).reactions : [];
+    const replies = Array.isArray((story as any).replies) ? (story as any).replies : [];
+    const sharesCount = Number((story as any).sharesCount || 0);
+    const stickerInteractionsCount = Number((story as any).stickerInteractionsCount || 0);
+    const reactionsCount = reactions.length > 0 ? reactions.length : likes.length;
+    const totalInteractionsCount = reactionsCount + replies.length + sharesCount + stickerInteractionsCount;
+    const user = this.findUserByIdentifier(story.userId);
+    const isViewed = Boolean(
+      viewerCanon && viewers.some(v => this.resolveCanonicalUserId(v.userId) === viewerCanon)
+    );
+    const isLiked = Boolean(
+      viewerCanon && likes.some(id => this.resolveCanonicalUserId(id) === viewerCanon)
+    );
+    const myReactionEntry = viewerCanon
+      ? reactions.find((r: any) => this.resolveCanonicalUserId(r.userId) === viewerCanon)
+      : undefined;
+    const reactionByUser = new Map<string, string>();
+    for (const r of reactions) {
+      reactionByUser.set(this.resolveCanonicalUserId(r.userId), r.emoji);
+    }
+    const enrichedViewers = viewers.map((v: any) => ({
+      ...v,
+      reactionEmoji: reactionByUser.get(this.resolveCanonicalUserId(v.userId)) || v.reactionEmoji,
+    }));
+    const earnings = typeof (story as any).earnings === 'number' ? (story as any).earnings : null;
+    return {
+      ...story,
+      userName: user?.name || story.userName || 'Masti Creator',
+      userUsername: user?.username || story.userUsername,
+      userAvatar: (user as any)?.avatarUrl || story.userAvatar || '',
+      isVerified: Boolean(user?.isVerified ?? story.isVerified),
+      viewsCount: viewers.length,
+      viewers: enrichedViewers,
+      likesCount: likes.length,
+      reactions,
+      reactionsCount,
+      myReaction: myReactionEntry?.emoji || (isLiked ? '❤️' : null),
+      replies,
+      repliesCount: replies.length,
+      sharesCount,
+      stickerInteractionsCount,
+      totalInteractionsCount,
+      earnings,
+      isViewed,
+      isLiked,
+      ringColors: [...STORY_RING_GRADIENT],
+    };
+  }
+
+  getStoryMetaForUser(userIdOrEmail: string, viewerId?: string): {
+    hasActiveStory: boolean;
+    activeStoryCount: number;
+    hasUnviewedStory: boolean;
+    storyRingColors: string[];
+  } {
+    const active = this.getActiveStoryRecords();
+    if (active.length === 0 || !userIdOrEmail) {
+      return {
+        hasActiveStory: false,
+        activeStoryCount: 0,
+        hasUnviewedStory: false,
+        storyRingColors: [...STORY_RING_GRADIENT],
+      };
+    }
+    const targetUser = this.findUserByIdentifier(userIdOrEmail) || this.findUserByEmail(userIdOrEmail);
+    const targetCanon = (targetUser?.id || this.resolveCanonicalUserId(userIdOrEmail)).toLowerCase();
+    const aliases = this.getUserAliasIds(targetUser, targetCanon);
+    if (targetUser?.email) aliases.add(targetUser.email.toLowerCase());
+    aliases.add(String(userIdOrEmail).trim().toLowerCase());
+
+    const userStories = active.filter(s =>
+      aliases.has(String(s.userId || '').toLowerCase()) ||
+      (s.userEmail && aliases.has(String(s.userEmail).toLowerCase()))
+    );
+    if (userStories.length === 0) {
+      return {
+        hasActiveStory: false,
+        activeStoryCount: 0,
+        hasUnviewedStory: false,
+        storyRingColors: [...STORY_RING_GRADIENT],
+      };
+    }
+    const viewerCanon = viewerId ? this.resolveCanonicalUserId(viewerId) : undefined;
+    const hasUnviewedStory = !viewerCanon
+      ? true
+      : userStories.some(s => !(s.viewers || []).some(v => this.resolveCanonicalUserId(v.userId) === viewerCanon));
+    return {
+      hasActiveStory: true,
+      activeStoryCount: userStories.length,
+      hasUnviewedStory,
+      storyRingColors: [...STORY_RING_GRADIENT],
+    };
+  }
+
+  createStory(input: {
+    userId: string;
+    userName: string;
+    userUsername?: string;
+    userEmail?: string;
+    userAvatar?: string;
+    isVerified?: boolean;
+    mediaUrl: string;
+    thumbnailUrl?: string;
+    storedName?: string;
+    mediaType: 'image' | 'video';
+    caption?: string;
+    textOverlay?: string;
+    backgroundColor?: string;
+    durationSec?: number;
+    expiresInHours?: number;
+  }): StoryItem {
+    if (!Array.isArray(this.data.stories)) {
+      this.data.stories = [];
+    }
+    const nowMs = Date.now();
+    // Prune expired stories automatically when saving a new one
+    this.data.stories = this.data.stories.filter(s => {
+      const exp = Date.parse(s.expiresAt);
+      if (Number.isFinite(exp) && exp <= nowMs) {
+        if (s.storedName) this.pendingDeletedUploadKeys.add(s.storedName);
+        return false;
+      }
+      return true;
+    });
+
+    const canonicalUserId = this.resolveCanonicalUserId(input.userId);
+    const expiresHours = Math.max(1, Math.min(168, Number(input.expiresInHours) || 24));
+    const story: StoryItem = {
+      id: `sty_${uuidv4().replace(/-/g, '').slice(0, 14)}`,
+      userId: canonicalUserId || input.userId,
+      userName: input.userName || 'Masti Creator',
+      userUsername: input.userUsername,
+      userEmail: input.userEmail,
+      userAvatar: input.userAvatar || '',
+      isVerified: Boolean(input.isVerified),
+      mediaUrl: input.mediaUrl,
+      thumbnailUrl: input.thumbnailUrl,
+      storedName: input.storedName,
+      mediaType: input.mediaType === 'video' ? 'video' : 'image',
+      caption: input.caption || '',
+      textOverlay: input.textOverlay || '',
+      backgroundColor: input.backgroundColor,
+      durationSec: Math.max(2, Math.min(60, Number(input.durationSec) || (input.mediaType === 'video' ? 15 : 5))),
+      viewsCount: 0,
+      viewers: [],
+      likes: [],
+      likesCount: 0,
+      ringColors: [...STORY_RING_GRADIENT],
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + expiresHours * 3600 * 1000).toISOString(),
+    };
+    this.data.stories.unshift(story);
+    this.persist();
+    return this.decorateStory(story, input.userId);
+  }
+
+  getActiveStories(viewerId?: string): StoryItem[] {
+    return this.getActiveStoryRecords()
+      .map(s => this.decorateStory(s, viewerId))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }
+
+  getStoryGroups(viewerId?: string): StoryGroup[] {
+    const active = this.getActiveStories(viewerId);
+    const byUser = new Map<string, StoryItem[]>();
+    for (const story of active) {
+      const key = String(story.userId || story.userEmail || 'unknown').toLowerCase();
+      const list = byUser.get(key) || [];
+      list.push(story);
+      byUser.set(key, list);
+    }
+
+    const groups: StoryGroup[] = [];
+    for (const [, stories] of byUser.entries()) {
+      // Oldest-to-newest inside a user's story viewer (just like Instagram)
+      const ordered = [...stories].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+      const latest = ordered[ordered.length - 1];
+      const hasUnviewed = ordered.some(s => !s.isViewed);
+      groups.push({
+        userId: latest.userId,
+        userName: latest.userName,
+        userUsername: latest.userUsername,
+        userEmail: latest.userEmail,
+        userAvatar: latest.userAvatar,
+        isVerified: Boolean(latest.isVerified),
+        hasActiveStory: true,
+        hasUnviewed,
+        ringColor: hasUnviewed ? 'pink-orange' : 'viewed',
+        ringColors: [...STORY_RING_GRADIENT],
+        totalStories: ordered.length,
+        latestStoryAt: latest.createdAt,
+        stories: ordered,
+      });
+    }
+
+    // Unviewed pink-orange rings first, then most recently posted
+    groups.sort((a, b) => {
+      if (a.hasUnviewed !== b.hasUnviewed) return a.hasUnviewed ? -1 : 1;
+      return Date.parse(b.latestStoryAt) - Date.parse(a.latestStoryAt);
+    });
+    return groups;
+  }
+
+  getUserStories(identifier: string, viewerId?: string): {
+    user: { id: string; name: string; username?: string; avatarUrl?: string; isVerified?: boolean } | null;
+    hasActiveStory: boolean;
+    hasUnviewed: boolean;
+    stories: StoryItem[];
+  } {
+    const targetUser = this.findUserByIdentifier(identifier) || this.findUserByEmail(identifier);
+    const targetCanon = (targetUser?.id || this.resolveCanonicalUserId(identifier)).toLowerCase();
+    const aliases = this.getUserAliasIds(targetUser, targetCanon);
+    if (targetUser?.email) aliases.add(targetUser.email.toLowerCase());
+    aliases.add(String(identifier).trim().toLowerCase());
+
+    const stories = this.getActiveStoryRecords()
+      .filter(s => aliases.has(String(s.userId || '').toLowerCase()) || (s.userEmail && aliases.has(String(s.userEmail).toLowerCase())))
+      .map(s => this.decorateStory(s, viewerId))
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+
+    return {
+      user: targetUser
+        ? {
+            id: targetUser.id,
+            name: targetUser.name,
+            username: targetUser.username,
+            avatarUrl: (targetUser as any).avatarUrl || '',
+            isVerified: Boolean(targetUser.isVerified),
+          }
+        : stories[0]
+          ? {
+              id: stories[0].userId,
+              name: stories[0].userName,
+              username: stories[0].userUsername,
+              avatarUrl: stories[0].userAvatar || '',
+              isVerified: Boolean(stories[0].isVerified),
+            }
+          : null,
+      hasActiveStory: stories.length > 0,
+      hasUnviewed: stories.some(s => !s.isViewed),
+      stories,
+    };
+  }
+
+  getStoryById(storyId: string, viewerId?: string): StoryItem | null {
+    const found = this.getActiveStoryRecords().find(s => s.id === storyId);
+    return found ? this.decorateStory(found, viewerId) : null;
+  }
+
+  markStoryViewed(storyId: string, viewerId: string, viewerName?: string, viewerAvatar?: string) {
+    const story = this.getActiveStoryRecords().find(s => s.id === storyId);
+    if (!story) return null;
+    if (!Array.isArray(story.viewers)) story.viewers = [];
+    const viewerCanon = this.resolveCanonicalUserId(viewerId);
+    const existing = story.viewers.find(v => this.resolveCanonicalUserId(v.userId) === viewerCanon);
+    if (!existing) {
+      const user = this.findUserByIdentifier(viewerId);
+      story.viewers.push({
+        userId: viewerCanon || viewerId,
+        userName: viewerName || user?.name || 'Viewer',
+        userAvatar: viewerAvatar || (user as any)?.avatarUrl || '',
+        viewedAt: new Date().toISOString(),
+      });
+      story.viewsCount = story.viewers.length;
+      this.persist();
+    }
+    return {
+      storyId: story.id,
+      viewsCount: story.viewers.length,
+      viewers: story.viewers,
+      isViewed: true,
+    };
+  }
+
+  toggleStoryLike(storyId: string, userId: string) {
+    const story = this.getActiveStoryRecords().find(s => s.id === storyId);
+    if (!story) return null;
+    if (!Array.isArray(story.likes)) story.likes = [];
+    const userCanon = this.resolveCanonicalUserId(userId);
+    const idx = story.likes.findIndex(id => this.resolveCanonicalUserId(id) === userCanon);
+    let isLiked = false;
+    if (idx >= 0) {
+      story.likes.splice(idx, 1);
+      isLiked = false;
+    } else {
+      story.likes.push(userCanon || userId);
+      isLiked = true;
+    }
+    story.likesCount = story.likes.length;
+    if (!Array.isArray((story as any).reactions)) (story as any).reactions = [];
+    const reactions = (story as any).reactions;
+    const rIdx = reactions.findIndex((r: any) => this.resolveCanonicalUserId(r.userId) === userCanon);
+    if (isLiked && rIdx < 0) {
+      const user = this.findUserByIdentifier(userId);
+      reactions.push({
+        userId: userCanon || userId,
+        userName: user?.name || 'User',
+        userAvatar: (user as any)?.avatarUrl || '',
+        emoji: '❤️',
+        reactedAt: new Date().toISOString(),
+      });
+    } else if (!isLiked && rIdx >= 0 && reactions[rIdx].emoji === '❤️') {
+      reactions.splice(rIdx, 1);
+    }
+    this.persist();
+    return {
+      storyId: story.id,
+      isLiked,
+      likesCount: story.likes.length,
+      reactionsCount: reactions.length,
+    };
+  }
+
+  reactToStory(storyId: string, userId: string, emoji: string, userName?: string, userAvatar?: string) {
+    const story = this.getActiveStoryRecords().find(s => s.id === storyId);
+    if (!story) return null;
+    if (!Array.isArray((story as any).reactions)) (story as any).reactions = [];
+    if (!Array.isArray(story.likes)) story.likes = [];
+    const cleanEmoji = String(emoji || '❤️').trim().slice(0, 8) || '❤️';
+    const userCanon = this.resolveCanonicalUserId(userId);
+    const reactions = (story as any).reactions;
+    const existingIdx = reactions.findIndex((r: any) => this.resolveCanonicalUserId(r.userId) === userCanon);
+    let myReaction: string | null = cleanEmoji;
+    if (existingIdx >= 0 && reactions[existingIdx].emoji === cleanEmoji) {
+      reactions.splice(existingIdx, 1);
+      myReaction = null;
+      const lIdx = story.likes.findIndex(id => this.resolveCanonicalUserId(id) === userCanon);
+      if (lIdx >= 0) story.likes.splice(lIdx, 1);
+    } else {
+      const user = this.findUserByIdentifier(userId);
+      const entry = {
+        userId: userCanon || userId,
+        userName: userName || user?.name || 'User',
+        userAvatar: userAvatar || (user as any)?.avatarUrl || '',
+        emoji: cleanEmoji,
+        reactedAt: new Date().toISOString(),
+      };
+      if (existingIdx >= 0) reactions[existingIdx] = entry;
+      else reactions.unshift(entry);
+      if (!story.likes.some(id => this.resolveCanonicalUserId(id) === userCanon)) {
+        story.likes.push(userCanon || userId);
+      }
+    }
+    story.likesCount = story.likes.length;
+    this.persist();
+    return {
+      storyId: story.id,
+      myReaction,
+      isLiked: Boolean(myReaction),
+      likesCount: story.likes.length,
+      reactionsCount: reactions.length,
+      insights: this.getStoryInsights(story.id),
+    };
+  }
+
+  replyToStory(storyId: string, userId: string, text: string, userName?: string, userAvatar?: string) {
+    const story = this.getActiveStoryRecords().find(s => s.id === storyId);
+    if (!story) return null;
+    const cleanText = String(text || '').trim().slice(0, 500);
+    if (!cleanText) throw new Error('Reply text is required');
+    if (!Array.isArray((story as any).replies)) (story as any).replies = [];
+    const userCanon = this.resolveCanonicalUserId(userId);
+    const user = this.findUserByIdentifier(userId);
+    const reply = {
+      id: `srp_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
+      userId: userCanon || userId,
+      userName: userName || user?.name || 'User',
+      userAvatar: userAvatar || (user as any)?.avatarUrl || '',
+      text: cleanText,
+      createdAt: new Date().toISOString(),
+    };
+    (story as any).replies.unshift(reply);
+    this.persist();
+    return {
+      storyId: story.id,
+      reply,
+      repliesCount: (story as any).replies.length,
+      insights: this.getStoryInsights(story.id),
+    };
+  }
+
+  shareStory(storyId: string) {
+    const story = this.getActiveStoryRecords().find(s => s.id === storyId);
+    if (!story) return null;
+    (story as any).sharesCount = Number((story as any).sharesCount || 0) + 1;
+    this.persist();
+    return {
+      storyId: story.id,
+      sharesCount: (story as any).sharesCount,
+      insights: this.getStoryInsights(story.id),
+    };
+  }
+
+  recordStoryStickerInteraction(storyId: string) {
+    const story = this.getActiveStoryRecords().find(s => s.id === storyId);
+    if (!story) return null;
+    (story as any).stickerInteractionsCount = Number((story as any).stickerInteractionsCount || 0) + 1;
+    this.persist();
+    return {
+      storyId: story.id,
+      stickerInteractionsCount: (story as any).stickerInteractionsCount,
+      insights: this.getStoryInsights(story.id),
+    };
+  }
+
+  getStoryInsights(storyId: string) {
+    const story = this.getActiveStoryRecords().find(s => s.id === storyId);
+    if (!story) return null;
+    const viewers = Array.isArray(story.viewers) ? story.viewers : [];
+    const reactions = Array.isArray((story as any).reactions) ? (story as any).reactions : [];
+    const replies = Array.isArray((story as any).replies) ? (story as any).replies : [];
+    const likes = Array.isArray(story.likes) ? story.likes : [];
+    const shares = Number((story as any).sharesCount || 0);
+    const stickerInteractions = Number((story as any).stickerInteractionsCount || 0);
+    const reactionsCount = reactions.length > 0 ? reactions.length : likes.length;
+    const totalInteractions = reactionsCount + replies.length + shares + stickerInteractions;
+
+    const reactionsByEmoji: Record<string, number> = {};
+    const reactionByUser = new Map<string, string>();
+    for (const r of reactions) {
+      const em = r.emoji || '❤️';
+      reactionsByEmoji[em] = (reactionsByEmoji[em] || 0) + 1;
+      reactionByUser.set(this.resolveCanonicalUserId(r.userId), em);
+    }
+    const enrichedViewers = viewers.map((v: any) => ({
+      ...v,
+      reactionEmoji: reactionByUser.get(this.resolveCanonicalUserId(v.userId)) || undefined,
+    }));
+
+    const earningsVal = typeof (story as any).earnings === 'number' ? (story as any).earnings : null;
+    const earningsFormatted = earningsVal !== null ? `₹${earningsVal.toFixed(2)}` : '—';
+
+    return {
+      storyId: story.id,
+      overview: {
+        earnings: earningsVal,
+        earningsFormatted,
+        interactions: totalInteractions,
+        viewers: viewers.length,
+      },
+      interactions: {
+        reactions: reactionsCount,
+        replies: replies.length,
+        shares,
+        totalInteractions,
+        stickerInteractions,
+      },
+      reactionsByEmoji,
+      viewers: enrichedViewers,
+      reactionsList: reactions,
+      repliesList: replies,
+    };
+  }
+
+  deleteStory(storyId: string, actor: { id: string; role?: string; email?: string }): { found: boolean; allowed: boolean } {
+    if (!Array.isArray(this.data.stories)) return { found: false, allowed: false };
+    const idx = this.data.stories.findIndex(s => s.id === storyId);
+    if (idx < 0) return { found: false, allowed: false };
+    const target = this.data.stories[idx];
+    const isAdmin = actor.role === 'admin';
+    const isOwner =
+      this.resolveCanonicalUserId(target.userId) === this.resolveCanonicalUserId(actor.id) ||
+      Boolean(actor.email && target.userEmail && actor.email.toLowerCase() === target.userEmail.toLowerCase());
+    if (!isAdmin && !isOwner) {
+      return { found: true, allowed: false };
+    }
+    if (target.storedName) {
+      this.pendingDeletedUploadKeys.add(target.storedName);
+    }
+    this.data.stories.splice(idx, 1);
+    this.persist();
+    return { found: true, allowed: true };
+  }
+
+  // ---------------- PER-USER PROFESSIONAL DASHBOARD (INSTAGRAM-STYLE FOR MASTI VIDEO) ---------------- //
+  getCreatorDashboard(identifier: string, days: number = 30, baseUrl: string = '') {
+    const periodDays = [7, 30, 90].includes(Number(days)) ? Number(days) : 30;
+    const cutoffMs = Date.now() - periodDays * 24 * 3600 * 1000;
+
+    const user = this.findUserByIdentifier(identifier) || this.findUserByEmail(identifier);
+    const storyResult = this.getUserStories(identifier);
+    const resolvedId = user?.id || storyResult.user?.id || this.resolveCanonicalUserId(identifier);
+    const aliases = this.getUserAliasIds(user, resolvedId);
+    if (user?.email) aliases.add(user.email.toLowerCase());
+    if (identifier) aliases.add(String(identifier).trim().toLowerCase());
+
+    if (!user && storyResult.stories.length === 0) {
+      const hasAnyMedia = (this.data.media_files || []).some(m =>
+        aliases.has(String(m.userId || '').toLowerCase()) ||
+        (m.userEmail && aliases.has(String(m.userEmail).toLowerCase()))
+      );
+      if (!hasAnyMedia) return null;
+    }
+
+    const userMedia = (this.data.media_files || []).filter(m =>
+      aliases.has(String(m.userId || '').toLowerCase()) ||
+      (m.userEmail && aliases.has(String(m.userEmail).toLowerCase()))
+    );
+
+    const periodMedia = userMedia.filter(m => {
+      const t = Date.parse(m.createdAt);
+      return Number.isFinite(t) && t >= cutoffMs;
+    });
+
+    const userMediaIds = new Set(userMedia.map(m => m.id));
+    const likesByMedia = new Map<string, number>();
+    const commentsByMedia = new Map<string, number>();
+    const sharesByMedia = new Map<string, number>();
+    const savesByMedia = new Map<string, number>();
+
+    let postLikes = 0;
+    let postComments = 0;
+    let postShares = 0;
+    let postSaves = 0;
+
+    for (const l of this.data.likes || []) {
+      if (!userMediaIds.has(l.mediaId)) continue;
+      likesByMedia.set(l.mediaId, (likesByMedia.get(l.mediaId) || 0) + 1);
+      postLikes += 1;
+    }
+    for (const c of this.data.comments || []) {
+      if (!userMediaIds.has(c.mediaId)) continue;
+      commentsByMedia.set(c.mediaId, (commentsByMedia.get(c.mediaId) || 0) + 1);
+      postComments += 1;
+    }
+    for (const s of this.data.shares || []) {
+      if (!userMediaIds.has(s.mediaId)) continue;
+      sharesByMedia.set(s.mediaId, (sharesByMedia.get(s.mediaId) || 0) + 1);
+      postShares += 1;
+    }
+    for (const sv of this.data.saves || []) {
+      if (!userMediaIds.has(sv.mediaId)) continue;
+      savesByMedia.set(sv.mediaId, (savesByMedia.get(sv.mediaId) || 0) + 1);
+      postSaves += 1;
+    }
+
+    const reelsViews = userMedia.reduce((sum, m) => sum + Number(m.viewsCount || 0), 0);
+    const activeStories = storyResult.stories.map(s => ({
+      ...s,
+      mediaUrl: baseUrl ? normalizeMediaBaseUrl(s.mediaUrl, baseUrl) : s.mediaUrl,
+    }));
+
+    const storyViews = activeStories.reduce((sum, s) => sum + Number(s.viewsCount || 0), 0);
+    const storyReactions = activeStories.reduce((sum, s) => sum + Number(s.reactionsCount ?? s.likesCount ?? 0), 0);
+    const storyReplies = activeStories.reduce((sum, s) => sum + Number(s.repliesCount || 0), 0);
+    const storyShares = activeStories.reduce((sum, s) => sum + Number(s.sharesCount || 0), 0);
+    const stickerInteractions = activeStories.reduce((sum, s) => sum + Number(s.stickerInteractionsCount || 0), 0);
+    const storyInteractions = storyReactions + storyReplies + storyShares + stickerInteractions;
+
+    const totalViews = reelsViews + storyViews;
+    const totalInteractions = postLikes + postComments + postShares + postSaves + storyInteractions;
+
+    const followersList = this.getFollowers(resolvedId);
+    const followingList = this.getFollowing(resolvedId);
+    const followersCount = Math.max(followersList.length, Number(user?.followersCount || 0));
+    const followingCount = Math.max(followingList.length, Number(user?.followingCount || 0));
+
+    const videos = userMedia.filter(m => m.mediaType === 'video');
+    const photos = userMedia.filter(m => m.mediaType === 'image');
+    const audio = userMedia.filter(m => m.mediaType === 'audio');
+
+    const topReels = [...videos]
+      .sort((a, b) => Number(b.viewsCount || 0) - Number(a.viewsCount || 0))
+      .slice(0, 6)
+      .map(v => ({
+        id: v.id,
+        title: v.title || v.originalName,
+        thumbnailUrl: baseUrl
+          ? normalizeMediaBaseUrl(v.posterUrl || v.thumbnailUrl || v.fileUrl || '', baseUrl)
+          : (v.posterUrl || v.thumbnailUrl || v.fileUrl || ''),
+        fileUrl: baseUrl ? normalizeMediaBaseUrl(v.fileUrl || '', baseUrl) : (v.fileUrl || ''),
+        views: Number(v.viewsCount || 0),
+        likes: likesByMedia.get(v.id) || 0,
+        comments: commentsByMedia.get(v.id) || 0,
+        shares: sharesByMedia.get(v.id) || 0,
+        saves: savesByMedia.get(v.id) || 0,
+        createdAt: v.createdAt,
+      }));
+
+    const monetization = this.getMonetizationData(resolvedId);
+    const admob = this.getAdMobConfig();
+    const storyMeta = this.getStoryMetaForUser(resolvedId);
+
+    const tips: Array<{ id: string; title: string; description: string; type: 'story' | 'reels' | 'monetization' | 'growth' }> = [];
+    if (activeStories.length === 0) {
+      tips.push({
+        id: 'tip_story',
+        title: 'Post a 24h Story',
+        description: 'Activate your pink-orange DP ring and reach followers directly at the top of Masti Video.',
+        type: 'story',
+      });
+    }
+    if (videos.length < 3) {
+      tips.push({
+        id: 'tip_reels',
+        title: 'Share more short Reels',
+        description: 'Creators posting 3+ videos reach significantly higher discovery views across the feed.',
+        type: 'reels',
+      });
+    }
+    if (monetization?.isMonetized !== false && Number(monetization?.walletBalance || 0) < Number(admob.minWithdrawalAmount || 500)) {
+      tips.push({
+        id: 'tip_earn',
+        title: 'Grow towards payout',
+        description: `Reach ₹${Number(admob.minWithdrawalAmount || 500)} wallet balance to unlock withdrawals (₹${Number(admob.earningRatePer1000Views || 10)}/1k views).`,
+        type: 'monetization',
+      });
+    }
+    tips.push({
+      id: 'tip_engage',
+      title: 'Reply to comments & story reactions',
+      description: 'Fast replies boost viewer retention and drive more repeat interactions on your profile.',
+      type: 'growth',
+    });
+
+    return {
+      periodDays,
+      user: {
+        id: resolvedId,
+        name: user?.name || storyResult.user?.name || 'Masti Creator',
+        username: user?.username || storyResult.user?.username || (user?.email ? user.email.split('@')[0] : ''),
+        email: user?.email || '',
+        avatarUrl: (user as any)?.avatarUrl || storyResult.user?.avatarUrl || '',
+        bio: (user as any)?.bio || '',
+        isVerified: Boolean(user?.isVerified ?? storyResult.user?.isVerified),
+        hasActiveStory: storyMeta.hasActiveStory,
+        activeStoryCount: storyMeta.activeStoryCount,
+        hasUnviewedStory: storyMeta.hasUnviewedStory,
+        storyRingColors: storyMeta.storyRingColors,
+      },
+      insights: {
+        views: totalViews,
+        reach: Math.max(totalViews, followersCount > 0 ? Math.round(totalViews * 0.85) : totalViews),
+        interactions: totalInteractions,
+        followersCount,
+        followingCount,
+        profileActivity: totalInteractions + Math.round(storyViews * 0.2),
+        reelsViews,
+        storyViews,
+        postLikes,
+        postComments,
+        postShares,
+        postSaves,
+        storyInteractions,
+        storyReactions,
+        storyReplies,
+        storyShares,
+        stickerInteractions,
+      },
+      earnings: {
+        walletBalance: Number(monetization?.walletBalance || 0),
+        totalEarned: Number((monetization as any)?.totalEarned ?? (monetization as any)?.totalEarnings ?? 0),
+        pendingAmount: Number((monetization as any)?.pendingAmount ?? 0),
+        currency: monetization?.currency || 'INR',
+        rpmRate: Number(admob.earningRatePer1000Views || 10),
+        minWithdrawalAmount: Number(admob.minWithdrawalAmount || 500),
+        isMonetized: Boolean(monetization?.isMonetized ?? admob.isMonetizationEnabled),
+        status: monetization?.isMonetized === false ? 'suspended' : 'eligible',
+      },
+      content: {
+        totalPosts: userMedia.length,
+        postsInPeriod: periodMedia.length,
+        videosCount: videos.length,
+        photosCount: photos.length,
+        audioCount: audio.length,
+        activeStoriesCount: activeStories.length,
+        topReels,
+        activeStories,
+      },
+      tools: {
+        isMonetizationEnabled: Boolean(admob.isMonetizationEnabled),
+        isAdMobEnabled: Boolean(admob.isAdMobEnabled),
+        isLiveStreamingEnabled: Boolean(admob.isLiveStreamingEnabled),
+        isVirtualGiftingEnabled: Boolean(admob.isVirtualGiftingEnabled),
+        isSubscriptionsEnabled: Boolean(admob.isSubscriptionsEnabled),
+        isStarsEnabled: Boolean(admob.isStarsEnabled),
+        isVerificationEnabled: Boolean(admob.isVerificationEnabled ?? true),
+        isReferralEnabled: Boolean(admob.isReferralEnabled),
+      },
+      tips,
+    };
   }
 }
 

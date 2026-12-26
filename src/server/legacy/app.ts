@@ -11,6 +11,8 @@ import videosRouter from './routes/videos';
 import searchRouter from './routes/search';
 import hlsRouter from './routes/hls';
 import challengesRouter from './routes/challenges';
+import storiesRouter from './routes/stories';
+import dashboardRouter from './routes/dashboard';
 import { db } from './db';
 import { authenticate, getTrustedBaseUrl, requireAdmin } from './middleware/auth';
 import { isServerFfmpegAvailable } from './services/serverAutoQuality';
@@ -123,6 +125,26 @@ const getApiRootDiscovery = (req: express.Request) => {
       search: {
         query: `${baseUrl}/api/v1/search?query=...&type=all|videos|users|hashtags`
       },
+      stories: {
+        list: `${baseUrl}/api/v1/stories`,
+        create: `${baseUrl}/api/v1/stories`,
+        userStories: `${baseUrl}/api/v1/stories/user/:userId`,
+        view: `${baseUrl}/api/v1/stories/:storyId/view`,
+        insights: `${baseUrl}/api/v1/stories/:storyId/insights`,
+        viewers: `${baseUrl}/api/v1/stories/:storyId/viewers`,
+        react: `${baseUrl}/api/v1/stories/:storyId/react`,
+        reply: `${baseUrl}/api/v1/stories/:storyId/reply`,
+        share: `${baseUrl}/api/v1/stories/:storyId/share`,
+        stickerInteraction: `${baseUrl}/api/v1/stories/:storyId/sticker-interaction`,
+        like: `${baseUrl}/api/v1/stories/:storyId/like`,
+        delete: `${baseUrl}/api/v1/stories/:storyId`,
+        ringGradient: ['#ec4899', '#f43f5e', '#f97316', '#fb923c']
+      },
+      dashboard: {
+        me: `${baseUrl}/api/v1/dashboard/me?days=30`,
+        byUser: `${baseUrl}/api/v1/dashboard/:userId?days=30`,
+        socialAlias: `${baseUrl}/api/v1/social/dashboard/:userId?days=30`
+      },
       admobConfig: `${baseUrl}/api/videos/admob`
     }
   };
@@ -135,9 +157,13 @@ app.use(['/api/v1/media', '/api/media'], mediaRouter);
 app.use(['/api/v1/hls', '/api/hls'], hlsRouter);
 app.use(['/api/v1/keys', '/api/keys'], keysRouter);
 app.use(['/api/v1/admin', '/api/admin'], adminRouter);
+app.use(['/api/v1/social/dashboard', '/api/social/dashboard'], dashboardRouter);
+app.use(['/api/v1/social/stories', '/api/social/stories'], storiesRouter);
 app.use(['/api/v1/social', '/api/social', '/api/v1/users', '/api/users'], socialRouter);
 app.use(['/api/v1/search', '/api/search'], searchRouter);
 app.use(['/api/v1/challenges', '/api/challenges'], challengesRouter);
+app.use(['/api/v1/stories', '/api/stories'], storiesRouter);
+app.use(['/api/v1/dashboard', '/api/dashboard'], dashboardRouter);
 
 // AdMob standalone endpoint alias
 app.get(['/api/v1/admob', '/api/admob'], (_req, res) => {

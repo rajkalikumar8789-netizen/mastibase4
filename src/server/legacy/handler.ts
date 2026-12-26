@@ -156,6 +156,7 @@ function isPublicLegacyRequest(method: string, pathname: string): boolean {
       /^\/api\/hls\/[^/]+\/(?:master\.m3u8|[^/]+\/index\.m3u8|[^/]+\/segment\/[^/]+)$/,
       /^\/api\/social\/(?:like|likes|comment|comments|share)\/[^/]+$/,
       /^\/api\/social\/monetization\/(?:config|stats\/config)$/,
+      /^\/api\/(?:social\/)?stories(?:\/(?:feed|active|user\/[^/]+|[^/]+(?:\/(?:insights|viewers))?))?$/,
     ].some((route) => route.test(path));
   }
 
@@ -164,6 +165,7 @@ function isPublicLegacyRequest(method: string, pathname: string): boolean {
       /^\/api\/auth\/(?:google|phone|email-sync|check-recovery|firebase-login|firebase-sync)$/,
       /^\/api\/social\/(?:watch|share|shares)$/,
       /^\/api\/videos\/(?:watch|social\/videos\/[^/]+\/(?:watch|share))$/,
+      /^\/api\/(?:social\/)?stories\/[^/]+\/(?:view|share|sticker-interaction)$/,
     ].some((route) => route.test(path));
   }
 
