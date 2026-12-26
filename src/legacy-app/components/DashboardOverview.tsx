@@ -5,6 +5,8 @@ import { formatBytes, formatDate, resolveMediaUrl, api } from '../services/api.j
 import { PUBLIC_SERVER_URL } from '../utils/apiUrl.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useToast } from './Toast.js';
+import { StoriesBarAndViewer } from './StoriesBarAndViewer.js';
+import { StoryRingAvatar } from './StoryRingAvatar.js';
 import {
   Film,
   Image as ImageIcon,
@@ -68,6 +70,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const { showToast } = useToast();
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [creatorsList, setCreatorsList] = useState<CreatorProfileItem[]>([]);
+  const [storyGroups, setStoryGroups] = useState<any[]>([]);
+  const [openStoryUserId, setOpenStoryUserId] = useState<string | null>(null);
 
   useEffect(() => {
     api.getCreators().then(res => {
@@ -96,6 +100,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Instagram-style Stories Bar (pink-orange DP rings) */}
+      <StoriesBarAndViewer
+        onStoriesChanged={setStoryGroups}
+        externalOpenGroupUserId={openStoryUserId}
+        onExternalOpenHandled={() => setOpenStoryUserId(null)}
+      />
+
       {/* Top Banner */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-indigo-900/60 via-slate-900 to-cyan-950/60 border border-slate-800 p-6 sm:p-8 shadow-2xl">
         <div className="relative z-10 max-w-3xl">
@@ -246,6 +257,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 const isVideo = item.mediaType === 'video';
                 const isAudio = item.mediaType === 'audio';
                 const creator = creatorsList.find(c => c.id === item.userId);
+                const storyGroup = storyGroups.find(
+                  (g: any) =>
+                    g.userId === item.userId ||
+                    (item.userEmail && g.userEmail?.toLowerCase() === item.userEmail.toLowerCase())
+                );
                 
                 const handleClick = () => {
                   if (isAudio && onSelectAudio) {
@@ -303,8 +319,23 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         {item.originalName}
                       </h4>
                       <div className="flex items-center justify-between mt-1.5">
-                        <div className="flex items-center gap-1 truncate">
-                          <img src={creator?.avatarUrl || item.userAvatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(creator?.name || item.userName || item.userId || 'U')}`} alt="" className="w-4 h-4 rounded-full"/>
+                        <div className="flex items-center gap-1.5 truncate">
+                          <StoryRingAvatar
+                            src={creator?.avatarUrl || item.userAvatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(creator?.name || item.userName || item.userId || 'U')}`}
+                            name={creator?.name || item.userName || 'U'}
+                            size="xs"
+                            hasStory={Boolean(storyGroup || creator?.hasActiveStory)}
+                            hasUnviewed={storyGroup ? Boolean(storyGroup.hasUnviewed) : Boolean(creator?.hasUnviewedStory)}
+                            onClick={
+                              storyGroup
+                                ? (e) => {
+                                    e.stopPropagation();
+                                    setOpenStoryUserId(storyGroup.userId);
+                                  }
+                                : undefined
+                            }
+                            title={storyGroup ? `View ${creator?.name || item.userName}'s story` : undefined}
+                          />
                           <span className="text-[10px] text-slate-300 truncate">{creator?.name || item.userName}</span>
                           {creator?.isVerified && <UniqueMastiVerifiedBadge className="w-3 h-3"/>}
                         </div>
@@ -337,6 +368,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <span className="text-slate-400">API Gateway</span>
               <span className="font-mono text-indigo-400">/api/v1/media</span>
             </div>
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800/80">
+              <span className="text-slate-400">Stories API (24h Ring)</span>
+              <span className="font-mono text-pink-400">/api/v1/stories</span>
+            </div>
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800/80">
+              <span className="text-slate-400">Creator Dashboard API</span>
+              <span className="font-mono text-[#66b2ff]">/api/v1/dashboard/:userId</span>
+            </div>
 
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800/80">
               <span className="text-slate-400">CORS Policy</span>
@@ -363,6 +402,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </button>
         </div>
       </div>
+
     </div>
   );
 };

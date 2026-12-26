@@ -228,7 +228,7 @@ export const ConnectHub: React.FC = () => {
   * "x-api-key": MASTI_API_KEY
   * "Authorization": "Bearer <savedMastiToken_or_FirebaseIdToken>" (after login)
   * "x-user-id": "<logged_in_user_id_or_email>"
-- Unwrap responses safely via: res.data ?? res.videos ?? res.feed ?? res.user ?? res.challenges ?? res.
+- Unwrap responses safely via: res.data ?? res.videos ?? res.feed ?? res.user ?? res.groups ?? res.stories ?? res.challenges ?? res.
 - Startup Health Check: Call GET ${currentBaseUrl}/api (expect 200) and GET ${currentBaseUrl}/api/videos/feed immediately after wiring to confirm live connection.
 - STRICT ORIGINAL-USER POLICY: NEVER create fake/bot/demo users, seed placeholders, or "bottts" robot avatars. Only authenticate & sync real signed-in users.
 
@@ -300,7 +300,34 @@ export const ConnectHub: React.FC = () => {
 
 8. REAL-TIME CHAT & WEBRTC AUDIO/VIDEO CALLS:
 - Chat: POST ${currentBaseUrl}/api/v1/social/chat/send { senderId, senderName, receiverId, message } | GET /api/v1/social/chat/threads/:userId | GET /api/v1/social/chat/conversation?user1=...&user2=... | DELETE /api/v1/social/chat/conversation
-- WebRTC Calls: POST ${currentBaseUrl}/api/v1/social/call { receiverId, receiverName, callType: "video"|"audio" } | POST /api/v1/social/call/signal | GET /api/v1/social/call/signals/:userId (poll 1.5s) | POST /api/v1/social/call/status { callId, status }.`;
+- WebRTC Calls: POST ${currentBaseUrl}/api/v1/social/call { receiverId, receiverName, callType: "video"|"audio" } | POST /api/v1/social/call/signal | GET /api/v1/social/call/signals/:userId (poll 1.5s) | POST /api/v1/social/call/status { callId, status }.
+
+9. 24-HOUR STORIES, PINK-ORANGE DP RING & STORY VIEWERS/INSIGHTS:
+- Aliases: Both /api/v1/stories and /api/v1/social/stories work identically.
+- Active Story Tray (grouped per user): GET ${currentBaseUrl}/api/v1/stories (returns ringStyle.colors ["#ec4899","#f43f5e","#f97316","#fb923c"], data/groups, stories) | Single User: GET ${currentBaseUrl}/api/v1/stories/user/:userId.
+- Instagram-Style DP Ring UI: Render every user's DP (in Story tray, Feed, Profile, Search, Comments) with a pink-orange gradient ring linear-gradient(45deg, #ec4899, #f43f5e, #f97316, #fb923c) whenever hasActiveStory / hasUnviewedStory is true (turn muted grey once viewed).
+- Save New 24h Story (auth required): POST ${currentBaseUrl}/api/v1/stories (multipart/form-data file upload OR JSON { mediaUrl, mediaType: "image"|"video", caption, textOverlay }) — saves on MastiBase and returns immediately for 24h.
+- Story Actions & Engagement:
+  * Mark Viewed: POST ${currentBaseUrl}/api/v1/stories/:storyId/view { viewerId, viewerName, viewerAvatar }
+  * Emoji Reaction: POST ${currentBaseUrl}/api/v1/stories/:storyId/react (auth) { emoji }
+  * Story Reply: POST ${currentBaseUrl}/api/v1/stories/:storyId/reply (auth) { text }
+  * Share Story: POST ${currentBaseUrl}/api/v1/stories/:storyId/share
+  * Sticker Interaction: POST ${currentBaseUrl}/api/v1/stories/:storyId/sticker-interaction
+  * Like Toggle: POST ${currentBaseUrl}/api/v1/stories/:storyId/like (auth)
+  * Delete Own Story: DELETE ${currentBaseUrl}/api/v1/stories/:storyId (auth, owner/admin only)
+- Story Viewers & Insights Sheet (pure-black "Viewers | Insights" bottom sheet): GET ${currentBaseUrl}/api/v1/stories/:storyId/insights (alias: /viewers). Bind Overview (Earnings, Interactions, Viewers) and Interactions breakdown (Reactions, Replies, Shares, Total interactions, Sticker interactions) plus Viewer DP list with reaction badges.
+
+10. INSTAGRAM-STYLE PROFESSIONAL DASHBOARD (PER USER, AUTH PROTECTED):
+- Endpoints:
+  * Signed-in User: GET ${currentBaseUrl}/api/v1/dashboard/me?days=7|30|90
+  * By User ID (owner/admin/API-key delegated): GET ${currentBaseUrl}/api/v1/dashboard/:userId?days=7|30|90 (alias: /api/v1/social/dashboard/:userId)
+- UI to Render on Masti Video Profile / Professional Dashboard Screen:
+  * Header with user's StoryRingAvatar + name/username + Verified tick.
+  * Timeframe pills: 7D | 30D | 90D (re-fetch API with ?days=7|30|90).
+  * Account Insights cards: Views / Reach (reelsViews + storyViews), Interactions (storyInteractions + postLikes + postComments), Followers / Following, Earnings (walletBalance, rpmRate, isMonetized).
+  * Engagement Breakdown: Likes, Comments, Shares, Saves.
+  * Content You Shared: Reels, Active Stories, Photos, Audio counts + Top Reels thumbnails with view counts.
+  * Your Tools status (Monetization, Ads/Boost, Verification, Live Streaming, Virtual Gifts, Subscriptions) & Tips & Next Steps list from res.data.tools / res.data.tips.`;
 
   // Full 360 SDK Code
   const masti360FullCode = `import axios from 'axios';

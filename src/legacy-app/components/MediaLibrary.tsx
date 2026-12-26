@@ -10,6 +10,7 @@ import { CommentsDrawer } from './CommentsDrawer.js';
 import { RichCaption } from './RichCaption.js';
 import { UserMonetizationCard } from './UserMonetizationCard.js';
 import { UserFoldersFullscreenModal } from './UserFoldersFullscreenModal.js';
+import { StoryRingAvatar } from './StoryRingAvatar.js';
 import {
   canManageVideoQuality,
   getEligibleQualitiesForMedia,
@@ -1461,18 +1462,18 @@ export const MediaLibrary: React.FC<MediaLibraryProps> = ({
                           <Check className="w-3.5 h-3.5" />
                         </button>
                       )}
-                      {creator.avatarUrl?.trim() ? (
-                        <img
-                          src={creator.avatarUrl.trim()}
-                          alt={creator.name}
-                          className="w-8 h-8 rounded-lg object-cover bg-slate-800 border border-purple-500/30 shrink-0"
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : (
-                        <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-600 to-indigo-700 border border-purple-500/30 flex items-center justify-center text-white font-bold text-xs shrink-0">
-                          {(creator.name || 'U').charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <StoryRingAvatar
+                        src={creator.avatarUrl?.trim()}
+                        name={creator.name}
+                        size="sm"
+                        hasStory={Boolean(creator.hasActiveStory)}
+                        hasUnviewed={creator.hasUnviewedStory !== false}
+                        title={
+                          creator.hasActiveStory
+                            ? `${creator.name} has ${creator.activeStoryCount || 1} active stor${(creator.activeStoryCount || 1) === 1 ? 'y' : 'ies'}`
+                            : creator.name
+                        }
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-bold text-white truncate max-w-[140px] sm:max-w-[180px]">

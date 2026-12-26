@@ -21,10 +21,11 @@ import {
   LogOut,
   Key,
   CheckCircle2,
-  Sliders
+  Sliders,
+  BarChart3
 } from 'lucide-react';
 
-export type ActiveTab = 'overview' | 'connect' | 'library' | 'upload' | 'social' | 'monetize' | 'wallet' | 'account' | 'payouts' | 'admob' | 'admin' | 'easyconnect' | 'api';
+export type ActiveTab = 'overview' | 'connect' | 'professional' | 'library' | 'upload' | 'social' | 'monetize' | 'wallet' | 'account' | 'payouts' | 'admob' | 'admin' | 'easyconnect' | 'api';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -56,6 +57,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Connect Masti Video',
       icon: Zap,
       tag: 'Full 360°'
+    },
+    {
+      id: 'professional' as ActiveTab,
+      label: 'Professional Dashboard',
+      icon: BarChart3,
+      tag: 'Insights'
     },
     {
       id: 'library' as ActiveTab,
