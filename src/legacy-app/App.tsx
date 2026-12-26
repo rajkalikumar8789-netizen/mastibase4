@@ -5,6 +5,7 @@ import { ToastProvider, useToast } from './components/Toast.js';
 import { Navbar } from './components/Navbar.js';
 import { Sidebar, ActiveTab } from './components/Sidebar.js';
 import { DashboardOverview } from './components/DashboardOverview.js';
+import { ProfessionalDashboardHub } from './components/ProfessionalDashboardHub.js';
 import { MediaLibrary } from './components/MediaLibrary.js';
 import { UploadHub } from './components/UploadHub.js';
 import { ConnectHub } from './components/ConnectHub.js';
@@ -262,6 +263,17 @@ function MainLayout() {
             )}
 
             {(activeTab === 'connect' || activeTab === 'easyconnect' || activeTab === 'api') && <ConnectHub />}
+
+            {activeTab === 'professional' && (
+              <ProfessionalDashboardHub
+                media={media}
+                onNavigateToLibrary={() => setActiveTab('library')}
+                onSelectVideo={(item) => setSelectedVideo(item)}
+                onSelectImage={(item) => setSelectedImage(item)}
+                onSelectAudio={(item) => setSelectedAudio(item)}
+                onOpenAuth={handleOpenAuth}
+              />
+            )}
 
             {activeTab === 'library' && (
               <MediaLibrary

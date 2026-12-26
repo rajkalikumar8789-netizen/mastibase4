@@ -518,6 +518,10 @@ export interface CreatorProfileItem {
     twitter?: string;
     website?: string;
   };
+  hasActiveStory?: boolean;
+  activeStoryCount?: number;
+  hasUnviewedStory?: boolean;
+  storyRingColors?: string[];
 }
 
 export interface ApiKey {
@@ -588,6 +592,10 @@ export interface VideoFeedItem {
     followersCount?: number;
     followingCount?: number;
     isVerified?: boolean;
+    hasActiveStory?: boolean;
+    activeStoryCount?: number;
+    hasUnviewedStory?: boolean;
+    storyRingColors?: string[];
   };
   social: {
     likes: number;
@@ -676,3 +684,104 @@ export interface AdMobConfig {
     cameraEngine?: 'expo' | 'vision';
   };
 }
+
+export const STORY_RING_GRADIENT = ['#ec4899', '#f43f5e', '#f97316', '#fb923c'] as const;
+
+export interface StoryViewerEntry {
+  userId: string;
+  userName?: string;
+  userAvatar?: string;
+  viewedAt: string;
+  reactionEmoji?: string;
+}
+
+export interface StoryReactionEntry {
+  userId: string;
+  userName?: string;
+  userAvatar?: string;
+  emoji: string;
+  reactedAt: string;
+}
+
+export interface StoryReplyEntry {
+  id: string;
+  userId: string;
+  userName?: string;
+  userAvatar?: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface StoryInsightsSummary {
+  storyId: string;
+  overview: {
+    earnings: number | null;
+    earningsFormatted: string;
+    interactions: number;
+    viewers: number;
+  };
+  interactions: {
+    reactions: number;
+    replies: number;
+    shares: number;
+    totalInteractions: number;
+    stickerInteractions: number;
+  };
+  reactionsByEmoji: Record<string, number>;
+  viewers: StoryViewerEntry[];
+  reactionsList: StoryReactionEntry[];
+  repliesList: StoryReplyEntry[];
+}
+
+export interface StoryItem {
+  id: string;
+  userId: string;
+  userName: string;
+  userUsername?: string;
+  userEmail?: string;
+  userAvatar?: string;
+  isVerified?: boolean;
+  mediaUrl: string;
+  thumbnailUrl?: string;
+  storedName?: string;
+  mediaType: 'image' | 'video';
+  caption?: string;
+  textOverlay?: string;
+  backgroundColor?: string;
+  durationSec: number;
+  viewsCount: number;
+  viewers: StoryViewerEntry[];
+  likes: string[];
+  likesCount: number;
+  reactions?: StoryReactionEntry[];
+  reactionsCount?: number;
+  myReaction?: string | null;
+  replies?: StoryReplyEntry[];
+  repliesCount?: number;
+  sharesCount?: number;
+  stickerInteractionsCount?: number;
+  totalInteractionsCount?: number;
+  earnings?: number | null;
+  isViewed?: boolean;
+  isLiked?: boolean;
+  ringColors: string[];
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface StoryGroup {
+  userId: string;
+  userName: string;
+  userUsername?: string;
+  userEmail?: string;
+  userAvatar?: string;
+  isVerified?: boolean;
+  hasActiveStory: boolean;
+  hasUnviewed: boolean;
+  ringColor: 'pink-orange' | 'viewed';
+  ringColors: string[];
+  totalStories: number;
+  latestStoryAt: string;
+  stories: StoryItem[];
+}
+
