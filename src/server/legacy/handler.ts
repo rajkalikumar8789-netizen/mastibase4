@@ -136,6 +136,20 @@ function resolveMediaForStorageKey(safeKey: string): ResolvedMediaAccess {
     }
   }
 
+  // Serve active uploaded story photos & videos (full video + audio via HTTP 206 Range)
+  for (const story of db.getActiveStories()) {
+    const storedMatch =
+      typeof story.storedName === "string" &&
+      normalizeStorageKey(story.storedName) === safeKey;
+    const rawUrl = typeof story.mediaUrl === "string" ? story.mediaUrl : "";
+    const withoutQuery = (rawUrl.split("?")[0] ?? "").split("#")[0] ?? "";
+    const urlMatch =
+      withoutQuery.endsWith(suffixPlain) || withoutQuery.endsWith(suffixEncoded);
+    if (storedMatch || urlMatch) {
+      return { found: true, isPrivate: false, ownerId: story.userId, mediaId: "", tokenVersion: 1 };
+    }
+  }
+
   return { found: false, isPrivate: true, mediaId: "", tokenVersion: 1 };
 }
 
@@ -429,21 +443,6 @@ async function handleLegacyInContext(request: Request): Promise<Response> {
     bucket = supabaseAdmin.storage.from("uploads");
   }
 
-  const isApiRequest = apiPath === "/api" || apiPath.startsWith("/api/");
-  let preVerifiedAuth: PreVerifiedAuthContext = {};
-  if (isApiRequest && !isPublicLegacyRequest(request.method, url.pathname)) {
-    const credentialCheck = await hasValidRequestCredential(request, url, supabaseAdmin, useSupabase);
-    if (!credentialCheck.ok) {
-      return Response.json(
-        { success: false, error: "Authentication required." },
-        { status: 401, headers: { ...CORS, "Cache-Control": "no-store" } }
-      );
-    }
-    preVerifiedAuth = credentialCheck.preVerifiedAuth;
-  } else if (isApiRequest) {
-    preVerifiedAuth = extractCachedBearerAuth(request);
-  }
-
   const hydrateLocalStateOnce = () => {
     if (!localHydrated) {
       localHydrated = true;
@@ -458,6 +457,24 @@ async function handleLegacyInContext(request: Request): Promise<Response> {
     }
     db.__dirty = false;
   };
+
+  const isApiRequest = apiPath === "/api" || apiPath.startsWith("/api/");
+  let preVerifiedAuth: PreVerifiedAuthContext = {};
+  if (isApiRequest && !isPublicLegacyRequest(request.method, url.pathname)) {
+    if (!useSupabase) {
+      hydrateLocalStateOnce();
+    }
+    const credentialCheck = await hasValidRequestCredential(request, url, supabaseAdmin, useSupabase);
+    if (!credentialCheck.ok) {
+      return Response.json(
+        { success: false, error: "Authentication required." },
+        { status: 401, headers: { ...CORS, "Cache-Control": "no-store" } }
+      );
+    }
+    preVerifiedAuth = credentialCheck.preVerifiedAuth;
+  } else if (isApiRequest) {
+    preVerifiedAuth = extractCachedBearerAuth(request);
+  }
 
   const loadDbState = async (): Promise<{ allowSupabaseWrite: boolean; rehydrated: boolean }> => {
     if (!useSupabase || !supabaseAdmin) {
@@ -883,7 +900,11 @@ async function handleLegacyInContext(request: Request): Promise<Response> {
       header(n: string) { return headers[n.toLowerCase()]; },
       _saveUpload: async (name: string, file: File, type: string) => {
         const key = normalizeStorageKey(name);
-        const normalizedMime = normalizeUploadedMime(type);
+        let normalizedMime = normalizeUploadedMime(type);
+        if (!normalizedMime || normalizedMime === "application/octet-stream") {
+          const inferred = key ? getSafeServeMimeType(key) : null;
+          if (inferred) normalizedMime = inferred;
+        }
         if (!key || !isSupportedServeKey(key) || !normalizedMime || normalizedMime === "application/octet-stream") {
           throw new Error("Unsupported or unsafe upload file type");
         }
