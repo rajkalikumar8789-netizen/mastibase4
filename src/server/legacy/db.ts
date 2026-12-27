@@ -9,7 +9,7 @@ bcrypt.setRandomFallback((n: number) => {
 });
 import { v4 as uuidv4 } from 'uuid';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { User, MediaFile, ApiKey, Like, Save, Comment, Share, Follow, ChatMessage, Notification, SearchHistoryItem, ReportItem, SupportTicket, PayoutTransaction, TransactionHistoryEntry, MonetizationData, VideoFeedItem, AdMobConfig, WatchEvent, PayoutBankKycDetails, PayoutMethod, PanVerificationStatus, ChallengeStatus, ChallengeTargetMode, ChallengeVideoProgress, CreatorChallenge, CreatorChallengeProgress, ChallengeViewEvent, WalletTransaction, StoryItem, StoryGroup, STORY_RING_GRADIENT } from '@/legacy-app/types';
+import { User, MediaFile, ApiKey, Like, Save, Comment, Share, Follow, ChatMessage, Notification, NotificationType, PushDeviceToken, PushPlatform, NotificationCampaign, LiveSession, SearchHistoryItem, ReportItem, SupportTicket, PayoutTransaction, TransactionHistoryEntry, MonetizationData, VideoFeedItem, AdMobConfig, WatchEvent, PayoutBankKycDetails, PayoutMethod, PanVerificationStatus, ChallengeStatus, ChallengeTargetMode, ChallengeVideoProgress, CreatorChallenge, CreatorChallengeProgress, ChallengeViewEvent, WalletTransaction, StoryItem, StoryGroup, STORY_RING_GRADIENT } from '@/legacy-app/types';
 import { buildQualityOptions, buildAdaptiveStreamMeta } from './services/videoQuality';
 import {
   buildUserInterestProfile,
@@ -91,6 +91,9 @@ interface DatabaseSchema {
   verified_watch_sessions?: Array<{ tokenHash: string; mediaId: string; viewerId: string; startedAt: number; expiresAt: number }>;
   wallet_transactions: WalletTransaction[];
   stories: StoryItem[];
+  push_tokens: PushDeviceToken[];
+  notification_campaigns: NotificationCampaign[];
+  live_sessions: LiveSession[];
   revoked_api_keys?: string[];
   revoked_internal_tokens?: Array<{ tokenHash: string; expiresAt: number }>;
   admob_config?: AdMobConfig;
@@ -123,6 +126,9 @@ class Database {
     verified_watch_sessions: [],
     wallet_transactions: [],
     stories: [],
+    push_tokens: [],
+    notification_campaigns: [],
+    live_sessions: [],
     revoked_api_keys: [],
     revoked_internal_tokens: [],
     admob_config: {
@@ -427,6 +433,10 @@ class Database {
           challenge_view_events: Array.isArray(parsed.challenge_view_events) ? parsed.challenge_view_events : [],
           verified_watch_sessions: Array.isArray(parsed.verified_watch_sessions) ? parsed.verified_watch_sessions : [],
           wallet_transactions: Array.isArray(parsed.wallet_transactions) ? parsed.wallet_transactions : [],
+          stories: Array.isArray(parsed.stories) ? parsed.stories : [],
+          push_tokens: Array.isArray(parsed.push_tokens) ? parsed.push_tokens : [],
+          notification_campaigns: Array.isArray(parsed.notification_campaigns) ? parsed.notification_campaigns : [],
+          live_sessions: Array.isArray(parsed.live_sessions) ? parsed.live_sessions : [],
           revoked_internal_tokens: Array.isArray(parsed.revoked_internal_tokens) ? parsed.revoked_internal_tokens : [],
           admob_config: parsed.admob_config ? { ...this.data.admob_config, ...parsed.admob_config } : this.data.admob_config
         };
@@ -465,6 +475,10 @@ class Database {
           challenge_view_events: Array.isArray(parsed.challenge_view_events) ? parsed.challenge_view_events : [],
           verified_watch_sessions: Array.isArray(parsed.verified_watch_sessions) ? parsed.verified_watch_sessions : [],
           wallet_transactions: Array.isArray(parsed.wallet_transactions) ? parsed.wallet_transactions : [],
+          stories: Array.isArray(parsed.stories) ? parsed.stories : [],
+          push_tokens: Array.isArray(parsed.push_tokens) ? parsed.push_tokens : [],
+          notification_campaigns: Array.isArray(parsed.notification_campaigns) ? parsed.notification_campaigns : [],
+          live_sessions: Array.isArray(parsed.live_sessions) ? parsed.live_sessions : [],
           revoked_internal_tokens: Array.isArray(parsed.revoked_internal_tokens) ? parsed.revoked_internal_tokens : [],
           admob_config: parsed.admob_config ? { ...this.data.admob_config, ...parsed.admob_config } : this.data.admob_config
         };
@@ -1845,7 +1859,10 @@ class Database {
         comments: true,
         follows: true,
         directMessages: true,
-        monetization: true
+        monetization: true,
+        stories: true,
+        live: true,
+        announcements: true
       },
       blockedUsers: [],
       mutedUsers: [],
@@ -2830,14 +2847,33 @@ class Database {
       resolvedAvatar = String((actorUser as any)?.avatarUrl || '');
     }
 
-    if (baseUrl && resolvedAvatar && !resolvedAvatar.startsWith('data:')) {
-      resolvedAvatar = normalizeMediaBaseUrl(resolvedAvatar, baseUrl);
+    let resolvedImageUrl = typeof n.imageUrl === 'string' ? n.imageUrl : '';
+    let resolvedThumbUrl = typeof n.mediaThumbnail === 'string' ? n.mediaThumbnail : '';
+    if (baseUrl) {
+      if (resolvedAvatar && !resolvedAvatar.startsWith('data:')) {
+        resolvedAvatar = normalizeMediaBaseUrl(resolvedAvatar, baseUrl);
+      }
+      if (resolvedImageUrl && !resolvedImageUrl.startsWith('data:')) {
+        resolvedImageUrl = normalizeMediaBaseUrl(resolvedImageUrl, baseUrl);
+      }
+      if (resolvedThumbUrl && !resolvedThumbUrl.startsWith('data:')) {
+        resolvedThumbUrl = normalizeMediaBaseUrl(resolvedThumbUrl, baseUrl);
+      }
     }
 
-    if (resolvedAvatar === (n.actorAvatar || '')) {
+    if (
+      resolvedAvatar === (n.actorAvatar || '') &&
+      resolvedImageUrl === (n.imageUrl || '') &&
+      resolvedThumbUrl === (n.mediaThumbnail || '')
+    ) {
       return n;
     }
-    return { ...n, actorAvatar: resolvedAvatar };
+    return {
+      ...n,
+      actorAvatar: resolvedAvatar,
+      ...(resolvedImageUrl ? { imageUrl: resolvedImageUrl } : {}),
+      ...(resolvedThumbUrl ? { mediaThumbnail: resolvedThumbUrl } : {}),
+    };
   }
 
   // Notifications System — strictly owner-isolated and permanently persisted until explicitly deleted
@@ -2849,11 +2885,14 @@ class Database {
     actorId: string;
     actorName: string;
     actorAvatar?: string;
-    type: 'like' | 'comment' | 'follow' | 'share' | 'chat' | 'monetization' | 'system' | 'save' | 'video_call' | 'audio_call';
+    type: NotificationType;
     title: string;
     message: string;
     mediaId?: string;
     mediaThumbnail?: string;
+    imageUrl?: string;
+    campaignId?: string;
+    actionUrl?: string;
     allowSelf?: boolean;
   }): Notification {
     const cleanEmail = params.userEmail && params.userEmail.includes('@') ? params.userEmail.trim().toLowerCase() : '';
@@ -2924,7 +2963,10 @@ class Database {
       title: params.title,
       message: params.message,
       mediaId: params.mediaId,
-      mediaThumbnail: params.mediaThumbnail,
+      mediaThumbnail: params.mediaThumbnail && !params.mediaThumbnail.startsWith('data:') ? params.mediaThumbnail : undefined,
+      imageUrl: params.imageUrl && !params.imageUrl.startsWith('data:') ? params.imageUrl : undefined,
+      campaignId: params.campaignId,
+      actionUrl: params.actionUrl,
       isRead: false,
       createdAt: new Date().toISOString()
     };
@@ -3038,6 +3080,22 @@ class Database {
     );
     if (notif) {
       notif.isRead = true;
+      notif.readAt = new Date().toISOString();
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
+  markNotificationUnread(notificationId: string, userId: string, isAdmin = false): boolean {
+    const ownerUser = this.findUserByIdentifier(userId);
+    const aliasSet = this.getStrictNotificationOwnerAliases(ownerUser, userId);
+    const notif = this.data.notifications.find(n =>
+      n.id === notificationId && (isAdmin || this.notificationBelongsToOwner(n, aliasSet, ownerUser?.id))
+    );
+    if (notif) {
+      notif.isRead = false;
+      notif.readAt = undefined;
       this.persist();
       return true;
     }
@@ -3047,10 +3105,12 @@ class Database {
   markAllNotificationsRead(userId: string): boolean {
     const ownerUser = this.findUserByIdentifier(userId);
     const aliasSet = this.getStrictNotificationOwnerAliases(ownerUser, userId);
+    const now = new Date().toISOString();
     let changed = false;
     for (const notif of this.data.notifications) {
       if (this.notificationBelongsToOwner(notif, aliasSet, ownerUser?.id) && !notif.isRead) {
         notif.isRead = true;
+        notif.readAt = now;
         changed = true;
       }
     }
@@ -3092,6 +3152,351 @@ class Database {
       return true;
     }
     return false;
+  }
+
+  // Broadcast notifications to all users or specific individuals while preserving owner isolation
+  broadcastNotification(params: {
+    audience: 'all' | 'individual' | 'multiple';
+    recipientIds?: string[];
+    title: string;
+    message: string;
+    type: NotificationType;
+    imageUrl?: string;
+    actionUrl?: string;
+    senderId: string;
+    senderName: string;
+    senderAvatar?: string;
+    pushRequested?: boolean;
+  }): { campaign: NotificationCampaign; notifications: Notification[]; recipientIds: string[] } {
+    if (!Array.isArray(this.data.notification_campaigns)) {
+      this.data.notification_campaigns = [];
+    }
+
+    const campaignId = `cmp_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    let targetUsers: User[] = [];
+    if (params.audience === 'all') {
+      targetUsers = this.data.users.filter(u => u && u.id && u.id !== 'usr_anonymous');
+    } else {
+      const seen = new Set<string>();
+      for (const rawId of params.recipientIds || []) {
+        const clean = String(rawId || '').trim();
+        if (!clean) continue;
+        const found = this.findUserByIdentifier(clean) || this.findUserByEmail(clean);
+        if (found && !seen.has(found.id)) {
+          seen.add(found.id);
+          targetUsers.push(found);
+        }
+      }
+    }
+
+    const created: Notification[] = [];
+    const recipientIds: string[] = [];
+    for (const user of targetUsers) {
+      const n = this.createNotification({
+        userId: user.id,
+        userEmail: user.email,
+        firebaseUid: user.firebaseUid,
+        userName: user.name,
+        actorId: params.senderId,
+        actorName: params.senderName,
+        actorAvatar: params.senderAvatar || '',
+        type: params.type,
+        title: params.title,
+        message: params.message,
+        imageUrl: params.imageUrl,
+        mediaThumbnail: params.imageUrl,
+        campaignId,
+        actionUrl: params.actionUrl,
+        allowSelf: true,
+      });
+      if (n) {
+        created.push(n);
+        recipientIds.push(user.id);
+      }
+    }
+
+    const campaign: NotificationCampaign = {
+      id: campaignId,
+      title: params.title,
+      message: params.message,
+      type: params.type,
+      imageUrl: params.imageUrl,
+      actionUrl: params.actionUrl,
+      audience: params.audience,
+      recipientIds,
+      recipientCount: recipientIds.length,
+      senderId: params.senderId,
+      senderName: params.senderName,
+      pushRequested: Boolean(params.pushRequested),
+      pushStatus: params.pushRequested ? 'no_tokens' : 'skipped',
+      pushSentCount: 0,
+      pushFailedCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.data.notification_campaigns.unshift(campaign);
+    // Keep most recent 500 campaign summaries to keep snapshot lean
+    if (this.data.notification_campaigns.length > 500) {
+      this.data.notification_campaigns = this.data.notification_campaigns.slice(0, 500);
+    }
+    this.persist();
+    return { campaign, notifications: created, recipientIds };
+  }
+
+  updateCampaignPushResult(
+    campaignId: string,
+    patch: {
+      pushStatus: NotificationCampaign['pushStatus'];
+      pushSentCount: number;
+      pushFailedCount: number;
+      pushMessage?: string;
+    }
+  ): NotificationCampaign | null {
+    if (!Array.isArray(this.data.notification_campaigns)) return null;
+    const found = this.data.notification_campaigns.find(c => c.id === campaignId);
+    if (!found) return null;
+    found.pushStatus = patch.pushStatus;
+    found.pushSentCount = patch.pushSentCount;
+    found.pushFailedCount = patch.pushFailedCount;
+    found.pushMessage = patch.pushMessage;
+    this.persist();
+    return found;
+  }
+
+  getNotificationCampaigns(baseUrl: string = ''): NotificationCampaign[] {
+    if (!Array.isArray(this.data.notification_campaigns)) return [];
+    return this.data.notification_campaigns
+      .map(c => ({
+        ...c,
+        imageUrl: c.imageUrl && baseUrl && !c.imageUrl.startsWith('data:')
+          ? normalizeMediaBaseUrl(c.imageUrl, baseUrl)
+          : c.imageUrl,
+      }))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }
+
+  getNotificationStats() {
+    const all = this.data.notifications || [];
+    const byType: Record<string, number> = {};
+    let readCount = 0;
+    let unreadCount = 0;
+    for (const n of all) {
+      if (n.isRead) readCount += 1;
+      else unreadCount += 1;
+      byType[n.type] = (byType[n.type] || 0) + 1;
+    }
+    const tokens = (Array.isArray(this.data.push_tokens) ? this.data.push_tokens : []).filter(t => t.enabled);
+    const byPlatform = { web: 0, android: 0, ios: 0 };
+    for (const t of tokens) {
+      if (t.platform === 'web') byPlatform.web += 1;
+      else if (t.platform === 'android') byPlatform.android += 1;
+      else if (t.platform === 'ios') byPlatform.ios += 1;
+    }
+    return {
+      total: all.length,
+      readCount,
+      unreadCount,
+      byType,
+      campaignsCount: Array.isArray(this.data.notification_campaigns) ? this.data.notification_campaigns.length : 0,
+      registeredUsersCount: this.data.users.length,
+      activePushTokens: tokens.length,
+      pushTokensByPlatform: byPlatform,
+    };
+  }
+
+  // Push Notification Device Token Registry (FCM Web & Android/iOS Native)
+  registerPushToken(params: {
+    userId: string;
+    token: string;
+    platform: PushPlatform;
+    deviceLabel?: string;
+    userAgent?: string;
+  }): PushDeviceToken {
+    if (!Array.isArray(this.data.push_tokens)) {
+      this.data.push_tokens = [];
+    }
+    const canonicalUserId = this.resolveCanonicalUserId(params.userId);
+    const cleanToken = String(params.token || '').trim();
+    const now = new Date().toISOString();
+    const existing = this.data.push_tokens.find(t => t.token === cleanToken);
+    if (existing) {
+      existing.userId = canonicalUserId || params.userId;
+      existing.platform = params.platform;
+      existing.deviceLabel = params.deviceLabel || existing.deviceLabel;
+      existing.userAgent = params.userAgent || existing.userAgent;
+      existing.enabled = true;
+      existing.updatedAt = now;
+      existing.lastError = undefined;
+      this.persist();
+      return existing;
+    }
+    const entry: PushDeviceToken = {
+      id: `ptok_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
+      userId: canonicalUserId || params.userId,
+      token: cleanToken,
+      platform: params.platform,
+      deviceLabel: params.deviceLabel,
+      userAgent: params.userAgent,
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.push_tokens.unshift(entry);
+    this.persist();
+    return entry;
+  }
+
+  unregisterPushToken(token: string, userId: string, isAdmin = false): boolean {
+    if (!Array.isArray(this.data.push_tokens)) return false;
+    const cleanToken = String(token || '').trim();
+    const canonicalUserId = this.resolveCanonicalUserId(userId);
+    const before = this.data.push_tokens.length;
+    this.data.push_tokens = this.data.push_tokens.filter(t => {
+      if (t.token !== cleanToken && t.id !== cleanToken) return true;
+      if (isAdmin) return false;
+      return this.resolveCanonicalUserId(t.userId) !== canonicalUserId;
+    });
+    if (this.data.push_tokens.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
+  getUserPushTokens(userId: string): PushDeviceToken[] {
+    if (!Array.isArray(this.data.push_tokens)) return [];
+    const ownerUser = this.findUserByIdentifier(userId);
+    const aliasSet = this.getStrictNotificationOwnerAliases(ownerUser, userId);
+    return this.data.push_tokens.filter(t =>
+      t.enabled && (aliasSet.has(String(t.userId || '').toLowerCase()) || (ownerUser && t.userId === ownerUser.id))
+    );
+  }
+
+  getPushTokensForUsers(userIds: string[]): PushDeviceToken[] {
+    if (!Array.isArray(this.data.push_tokens) || userIds.length === 0) return [];
+    const idSet = new Set(userIds.map(id => this.resolveCanonicalUserId(id).toLowerCase()));
+    return this.data.push_tokens.filter(t =>
+      t.enabled && idSet.has(this.resolveCanonicalUserId(t.userId).toLowerCase())
+    );
+  }
+
+  getAllPushTokens(): PushDeviceToken[] {
+    if (!Array.isArray(this.data.push_tokens)) return [];
+    return this.data.push_tokens.filter(t => t.enabled);
+  }
+
+  removeInvalidPushTokens(tokens: string[]): number {
+    if (!Array.isArray(this.data.push_tokens) || tokens.length === 0) return 0;
+    const bad = new Set(tokens.map(t => String(t || '').trim()));
+    const before = this.data.push_tokens.length;
+    this.data.push_tokens = this.data.push_tokens.filter(t => !bad.has(t.token.trim()));
+    const removed = before - this.data.push_tokens.length;
+    if (removed > 0) this.persist();
+    return removed;
+  }
+
+  getFollowerUserIds(targetUserId: string): string[] {
+    const targetUser = this.findUserByIdentifier(targetUserId);
+    const targetCanonical = this.resolveCanonicalUserId(targetUser?.id || targetUserId);
+    const targetAliases = this.getUserAliasIds(targetUser, targetCanonical);
+    targetAliases.add(targetCanonical.toLowerCase());
+    const followerIds = new Set<string>();
+    for (const f of this.data.follows || []) {
+      const fTarget = String(f.followingId || '').toLowerCase();
+      const fTargetCanon = this.resolveCanonicalUserId(f.followingId || '').toLowerCase();
+      if (targetAliases.has(fTarget) || targetAliases.has(fTargetCanon)) {
+        const followerCanon = this.resolveCanonicalUserId(f.followerId);
+        if (followerCanon && followerCanon !== targetCanonical && followerCanon !== 'usr_anonymous') {
+          followerIds.add(followerCanon);
+        }
+      }
+    }
+    return Array.from(followerIds);
+  }
+
+  // Live Streaming Session Tracking & Automatic Follower Notifications
+  startLiveSession(params: {
+    hostId: string;
+    hostName: string;
+    hostAvatar?: string;
+    videoId?: string;
+    title: string;
+    thumbnailUrl?: string;
+  }): { session: LiveSession; notifiedFollowers: string[] } {
+    if (!Array.isArray(this.data.live_sessions)) {
+      this.data.live_sessions = [];
+    }
+    const hostUser = this.findUserByIdentifier(params.hostId);
+    const hostCanonical = hostUser?.id || this.resolveCanonicalUserId(params.hostId);
+    // End any previous active session for the same host to avoid stale duplicates
+    for (const existing of this.data.live_sessions) {
+      if (existing.isLive && this.resolveCanonicalUserId(existing.hostId) === hostCanonical) {
+        existing.isLive = false;
+        existing.endedAt = new Date().toISOString();
+      }
+    }
+
+    const followerIds = this.getFollowerUserIds(hostCanonical);
+    const notifiedFollowers: string[] = [];
+    const safeTitle = String(params.title || `${params.hostName || 'Creator'} is Live!`).trim().slice(0, 120);
+
+    for (const fid of followerIds) {
+      const follower = this.findUserByIdentifier(fid);
+      if (follower?.notificationSettings?.live === false) continue;
+      const n = this.createNotification({
+        userId: fid,
+        actorId: hostCanonical,
+        actorName: params.hostName || hostUser?.name || 'Masti Creator',
+        actorAvatar: params.hostAvatar || (hostUser as any)?.avatarUrl || '',
+        type: 'live',
+        title: `🔴 ${params.hostName || hostUser?.name || 'Creator'} is LIVE now!`,
+        message: safeTitle,
+        mediaId: params.videoId,
+        mediaThumbnail: params.thumbnailUrl,
+        imageUrl: params.thumbnailUrl,
+        actionUrl: params.videoId ? `/live/${params.videoId}` : '/live',
+      });
+      if (n) notifiedFollowers.push(fid);
+    }
+
+    const session: LiveSession = {
+      id: `live_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
+      hostId: hostCanonical,
+      hostName: params.hostName || hostUser?.name || 'Masti Creator',
+      hostAvatar: params.hostAvatar || (hostUser as any)?.avatarUrl || '',
+      videoId: params.videoId,
+      title: safeTitle,
+      thumbnailUrl: params.thumbnailUrl,
+      isLive: true,
+      startedAt: new Date().toISOString(),
+      notifiedFollowersCount: notifiedFollowers.length,
+    };
+
+    this.data.live_sessions.unshift(session);
+    if (this.data.live_sessions.length > 200) {
+      this.data.live_sessions = this.data.live_sessions.slice(0, 200);
+    }
+    this.persist();
+    return { session, notifiedFollowers };
+  }
+
+  endLiveSession(sessionId: string, requesterId: string, isAdmin = false): LiveSession | null {
+    if (!Array.isArray(this.data.live_sessions)) return null;
+    const found = this.data.live_sessions.find(s => s.id === sessionId || (s.videoId && s.videoId === sessionId));
+    if (!found) return null;
+    const reqCanon = this.resolveCanonicalUserId(requesterId);
+    if (!isAdmin && this.resolveCanonicalUserId(found.hostId) !== reqCanon) {
+      return null;
+    }
+    found.isLive = false;
+    found.endedAt = new Date().toISOString();
+    this.persist();
+    return found;
+  }
+
+  getActiveLiveSessions(): LiveSession[] {
+    if (!Array.isArray(this.data.live_sessions)) return [];
+    return this.data.live_sessions.filter(s => s.isLive);
   }
 
   // Likes System
@@ -8303,6 +8708,26 @@ class Database {
       expiresAt: new Date(nowMs + expiresHours * 3600 * 1000).toISOString(),
     };
     this.data.stories.unshift(story);
+    // Automatic Story Notification: notify followers who haven't disabled story alerts
+    const followerIds = this.getFollowerUserIds(story.userId);
+    for (const fid of followerIds) {
+      const follower = this.findUserByIdentifier(fid);
+      if (follower?.notificationSettings?.stories === false) continue;
+      this.createNotification({
+        userId: fid,
+        actorId: story.userId,
+        actorName: story.userName,
+        actorAvatar: story.userAvatar || '',
+        type: 'story',
+        title: 'New Story Posted!',
+        message: story.caption
+          ? `${story.userName} posted a new story: "${story.caption.slice(0, 60)}"`
+          : `${story.userName} posted a new story.`,
+        mediaId: story.id,
+        mediaThumbnail: story.thumbnailUrl || (story.mediaType === 'image' ? story.mediaUrl : undefined),
+        imageUrl: story.thumbnailUrl || (story.mediaType === 'image' ? story.mediaUrl : undefined),
+      });
+    }
     this.persist();
     return this.decorateStory(story, input.userId);
   }
@@ -8455,6 +8880,21 @@ class Database {
     } else if (!isLiked && rIdx >= 0 && reactions[rIdx].emoji === '❤️') {
       reactions.splice(rIdx, 1);
     }
+    if (isLiked && story.userId) {
+      const actor = this.findUserByIdentifier(userId);
+      const actorName = actor?.name || 'Masti User';
+      this.createNotification({
+        userId: story.userId,
+        actorId: userCanon || userId,
+        actorName,
+        actorAvatar: (actor as any)?.avatarUrl || '',
+        type: 'story',
+        title: 'Story Liked!',
+        message: `${actorName} liked your story.`,
+        mediaId: story.id,
+        mediaThumbnail: story.thumbnailUrl || (story.mediaType === 'image' ? story.mediaUrl : undefined),
+      });
+    }
     this.persist();
     return {
       storyId: story.id,
@@ -8495,6 +8935,21 @@ class Database {
       }
     }
     story.likesCount = story.likes.length;
+    if (myReaction && story.userId) {
+      const actor = this.findUserByIdentifier(userId);
+      const actorName = userName || actor?.name || 'Masti User';
+      this.createNotification({
+        userId: story.userId,
+        actorId: userCanon || userId,
+        actorName,
+        actorAvatar: userAvatar || (actor as any)?.avatarUrl || '',
+        type: 'story',
+        title: 'New Story Reaction!',
+        message: `${actorName} reacted ${myReaction} to your story.`,
+        mediaId: story.id,
+        mediaThumbnail: story.thumbnailUrl || (story.mediaType === 'image' ? story.mediaUrl : undefined),
+      });
+    }
     this.persist();
     return {
       storyId: story.id,
@@ -8523,6 +8978,19 @@ class Database {
       createdAt: new Date().toISOString(),
     };
     (story as any).replies.unshift(reply);
+    if (story.userId) {
+      this.createNotification({
+        userId: story.userId,
+        actorId: userCanon || userId,
+        actorName: reply.userName,
+        actorAvatar: reply.userAvatar || '',
+        type: 'story',
+        title: 'New Story Reply!',
+        message: `${reply.userName} replied to your story: "${cleanText.slice(0, 60)}"`,
+        mediaId: story.id,
+        mediaThumbnail: story.thumbnailUrl || (story.mediaType === 'image' ? story.mediaUrl : undefined),
+      });
+    }
     this.persist();
     return {
       storyId: story.id,
