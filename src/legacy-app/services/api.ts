@@ -831,6 +831,128 @@ export const api = {
     return parseSafeJson(res);
   },
 
+  markNotificationUnread: async (notificationId: string) => {
+    const res = await apiFetch(`/api/v1/social/notifications/unread/${encodeURIComponent(notificationId)}`, {
+      method: 'POST',
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  getNotificationStatsAdmin: async () => {
+    const res = await apiFetch('/api/v1/social/notifications/stats', {
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  getNotificationCampaignsAdmin: async () => {
+    const res = await apiFetch('/api/v1/social/notifications/campaigns', {
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  uploadNotificationImage: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const baseHeaders = getAuthHeaders();
+    delete baseHeaders['Content-Type'];
+    const res = await apiFetch('/api/v1/social/notifications/upload-image', {
+      method: 'POST',
+      headers: baseHeaders,
+      body: formData
+    });
+    return parseSafeJson(res);
+  },
+
+  broadcastNotificationAdmin: async (payload: {
+    audience: 'all' | 'individual' | 'multiple';
+    recipientIds?: string[];
+    title: string;
+    message: string;
+    type?: string;
+    imageUrl?: string;
+    actionUrl?: string;
+    sendPush?: boolean;
+  }) => {
+    const res = await apiFetch('/api/v1/social/notifications/broadcast', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload)
+    });
+    return parseSafeJson(res);
+  },
+
+  getPushConfig: async () => {
+    const res = await apiFetch('/api/v1/social/push/config', {
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  registerPushToken: async (payload: {
+    token: string;
+    platform: 'web' | 'android' | 'ios';
+    deviceLabel?: string;
+  }) => {
+    const res = await apiFetch('/api/v1/social/push/register', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload)
+    });
+    return parseSafeJson(res);
+  },
+
+  unregisterPushToken: async (tokenOrId: string) => {
+    const res = await apiFetch('/api/v1/social/push/unregister', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ token: tokenOrId })
+    });
+    return parseSafeJson(res);
+  },
+
+  getMyPushTokens: async () => {
+    const res = await apiFetch('/api/v1/social/push/tokens', {
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  sendTestPush: async (payload?: { title?: string; message?: string }) => {
+    const res = await apiFetch('/api/v1/social/push/test', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload || {})
+    });
+    return parseSafeJson(res);
+  },
+
+  startLiveSession: async (payload: { title: string; videoId?: string; thumbnailUrl?: string }) => {
+    const res = await apiFetch('/api/v1/videos/social/live/start', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload)
+    });
+    return parseSafeJson(res);
+  },
+
+  endLiveSession: async (sessionId: string) => {
+    const res = await apiFetch(`/api/v1/videos/social/live/${encodeURIComponent(sessionId)}/end`, {
+      method: 'POST',
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
+  getActiveLiveSessions: async () => {
+    const res = await apiFetch('/api/v1/videos/social/live/active', {
+      headers: getAuthHeaders()
+    });
+    return parseSafeJson(res);
+  },
+
   markAllNotificationsRead: async (userId: string) => {
     const res = await apiFetch(`/api/v1/social/notifications/read-all/${encodeURIComponent(userId)}`, {
       method: 'POST',
