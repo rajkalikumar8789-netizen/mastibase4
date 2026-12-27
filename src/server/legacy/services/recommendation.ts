@@ -330,15 +330,18 @@ export function rankVideoFeed(params: {
     return visibleVideos
       .slice()
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .map(media => ({
-        media,
-        score: new Date(media.createdAt).getTime(),
-        reason: 'Latest upload',
-        matchedTags: [],
-        isColdStartBoost: (media.viewsCount || 0) < 50,
-        isDiscoverySlot: false,
-        creatorFollowersCount: params.getCreatorFollowersCount(media),
-      }));
+      .map(media => {
+        const verifiedViews = params.getEngagementCounts(media).viewsCount;
+        return {
+          media,
+          score: new Date(media.createdAt).getTime(),
+          reason: 'Latest upload',
+          matchedTags: [],
+          isColdStartBoost: verifiedViews < 50,
+          isDiscoverySlot: false,
+          creatorFollowersCount: params.getCreatorFollowersCount(media),
+        };
+      });
   }
 
   if (mode === 'following') {

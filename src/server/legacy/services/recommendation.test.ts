@@ -362,9 +362,9 @@ describe('TikTok-style personalized recommendation & 0-follower discovery', () =
     });
   });
 
-  it('promotes any new user video that completes 50+ views into broad recommendation across all users', async () => {
+  it('promotes videos with 50+ server-verified views into broad recommendation', async () => {
     await withRecoDb(async () => {
-      // New user with 0 followers whose reel just completed 52 views with good likes
+      // New user with 0 followers whose reel completed 52 verified views and has good likes
       const snapshot = db.__snapshot();
       snapshot.media_files.push({
         id: 'vid_50_views_milestone',
@@ -386,6 +386,14 @@ describe('TikTok-style personalized recommendation & 0-follower discovery', () =
         createdAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
         updatedAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
       });
+      snapshot.challenge_view_events = Array.from({ length: 52 }, (_, index) => ({
+        id: `cve_milestone_${index}`,
+        mediaId: 'vid_50_views_milestone',
+        creatorId: 'usr_zero_creator',
+        viewerId: `usr_verified_viewer_${index}`,
+        isOriginal: true,
+        viewedAt: new Date().toISOString(),
+      }));
       snapshot.likes.push(
         { id: 'lk_m1', mediaId: 'vid_50_views_milestone', userId: 'usr_dance_pro', userName: 'Dance Pro', createdAt: new Date().toISOString() },
         { id: 'lk_m2', mediaId: 'vid_50_views_milestone', userId: 'usr_comedy_king', userName: 'Comedy King', createdAt: new Date().toISOString() }
@@ -405,6 +413,84 @@ describe('TikTok-style personalized recommendation & 0-follower discovery', () =
       expect(milestoneIdx).toBeGreaterThanOrEqual(0);
       expect(milestoneIdx).toBeLessThan(staleBigIdx);
       expect(items[milestoneIdx].recommendation.reason).toContain('50+ Views');
+    });
+  });
+
+  it('keeps recommendation scores unchanged when unverified view counters are inflated', async () => {
+    await withRecoDb(async () => {
+      const headers = { 'x-api-key': ADMIN_API_KEY, 'x-user-id': 'usr_viewer_a' };
+      const snapshot = db.__snapshot();
+      const target = snapshot.media_files.find((video: any) => video.id === 'vid_zero_follower_fresh');
+      if (!target) throw new Error('Expected the fresh zero-follower video fixture');
+      target.viewsCount = 49;
+      db.__hydrate(snapshot);
+
+      const baselineFeed = await callApp('GET', '/api/videos/feed?userId=usr_viewer_a&mode=for_you', headers);
+      expect(baselineFeed.status).toBe(200);
+      const baselineEntry = (baselineFeed.body.data as any[]).find(video => video.id === target.id);
+      if (!baselineEntry) throw new Error('Expected the target video in the baseline feed');
+
+      const inflatedSnapshot = db.__snapshot();
+      const inflatedTarget = inflatedSnapshot.media_files.find((video: any) => video.id === target.id);
+      if (!inflatedTarget) throw new Error('Expected the target video in the persisted snapshot');
+      inflatedTarget.viewsCount = 50;
+      db.__hydrate(inflatedSnapshot);
+
+      const inflatedFeed = await callApp('GET', '/api/videos/feed?userId=usr_viewer_a&mode=for_you', headers);
+      expect(inflatedFeed.status).toBe(200);
+      const inflatedEntry = (inflatedFeed.body.data as any[]).find(video => video.id === target.id);
+      if (!inflatedEntry) throw new Error('Expected the target video in the inflated feed');
+
+      expect(inflatedEntry.viewsCount).toBe(50);
+      expect(inflatedEntry.recommendation.score).toBe(baselineEntry.recommendation.score);
+      expect(inflatedEntry.recommendation.reason).toBe(baselineEntry.recommendation.reason);
+      expect(inflatedEntry.recommendation.isColdStartBoost).toBe(baselineEntry.recommendation.isColdStartBoost);
+    });
+  });
+
+  it('orders creator dashboard top reels using server-verified views, not display counters', async () => {
+    await withRecoDb(async () => {
+      const snapshot = db.__snapshot();
+      const seedVideo = snapshot.media_files.find((video: any) => video.id === 'vid_dance_seed');
+      const newerVideo = snapshot.media_files.find((video: any) => video.id === 'vid_dance_unseen');
+      if (!seedVideo || !newerVideo) throw new Error('Expected Dance Pro video fixtures');
+      seedVideo.viewsCount = 5000;
+      newerVideo.viewsCount = 0;
+      snapshot.challenge_view_events = [
+        {
+          id: 'cve_seed_verified',
+          mediaId: 'vid_dance_seed',
+          creatorId: 'usr_dance_pro',
+          viewerId: 'usr_verified_viewer_a',
+          isOriginal: true,
+          viewedAt: new Date().toISOString(),
+        },
+        {
+          id: 'cve_newer_verified_a',
+          mediaId: 'vid_dance_unseen',
+          creatorId: 'usr_dance_pro',
+          viewerId: 'usr_verified_viewer_b',
+          isOriginal: true,
+          viewedAt: new Date().toISOString(),
+        },
+        {
+          id: 'cve_newer_verified_b',
+          mediaId: 'vid_dance_unseen',
+          creatorId: 'usr_dance_pro',
+          viewerId: 'usr_verified_viewer_c',
+          isOriginal: true,
+          viewedAt: new Date().toISOString(),
+        },
+      ];
+      db.__hydrate(snapshot);
+
+      const dashboard = db.getCreatorDashboard('usr_dance_pro');
+      if (!dashboard) throw new Error('Expected Dance Pro creator dashboard');
+      const topReels = dashboard.content.topReels as Array<{ id: string; views: number }>;
+      expect(topReels[0]?.id).toBe('vid_dance_unseen');
+      expect(topReels[0]?.views).toBe(2);
+      expect(topReels[1]?.id).toBe('vid_dance_seed');
+      expect(topReels[1]?.views).toBe(1);
     });
   });
 

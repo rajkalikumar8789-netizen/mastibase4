@@ -56,6 +56,14 @@ function generateRandomApiKey(): string {
   }
 }
 
+function buildVerifiedViewCountsByMedia(events: ChallengeViewEvent[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const event of events) {
+    counts.set(event.mediaId, (counts.get(event.mediaId) || 0) + 1);
+  }
+  return counts;
+}
+
 const DATA_DIR = path.resolve('/tmp', 'mastibase-data');
 const UPLOADS_DIR = path.resolve('/tmp', 'mastibase-uploads');
 const DB_FILE = path.join(DATA_DIR, 'mastibash_db.json');
@@ -7072,6 +7080,10 @@ class Database {
       searchHistory: this.data.search_history || [],
     });
 
+    // Recommendation scores must use only server-verified watch-session events,
+    // never the caller-incrementable display counter on each media record.
+    const verifiedViewCountsByMedia = buildVerifiedViewCountsByMedia(this.data.challenge_view_events || []);
+
     const ranked = rankVideoFeed({
       videos: publicVideos,
       currentUserId,
@@ -7085,7 +7097,7 @@ class Database {
         commentsCount: commentsCountMap.get(media.id) || 0,
         sharesCount: sharesCountMap.get(media.id) || 0,
         savesCount: savesCountMap.get(media.id) || 0,
-        viewsCount: media.viewsCount || 0,
+        viewsCount: verifiedViewCountsByMedia.get(media.id) || 0,
       }),
       watchHistoryByMedia,
     });
@@ -9179,9 +9191,10 @@ class Database {
     const videos = userMedia.filter(m => m.mediaType === 'video');
     const photos = userMedia.filter(m => m.mediaType === 'image');
     const audio = userMedia.filter(m => m.mediaType === 'audio');
+    const verifiedViewCountsByMedia = buildVerifiedViewCountsByMedia(this.data.challenge_view_events || []);
 
     const topReels = [...videos]
-      .sort((a, b) => Number(b.viewsCount || 0) - Number(a.viewsCount || 0))
+      .sort((a, b) => (verifiedViewCountsByMedia.get(b.id) || 0) - (verifiedViewCountsByMedia.get(a.id) || 0))
       .slice(0, 6)
       .map(v => ({
         id: v.id,
@@ -9190,7 +9203,7 @@ class Database {
           ? normalizeMediaBaseUrl(v.posterUrl || v.thumbnailUrl || v.fileUrl || '', baseUrl)
           : (v.posterUrl || v.thumbnailUrl || v.fileUrl || ''),
         fileUrl: baseUrl ? normalizeMediaBaseUrl(v.fileUrl || '', baseUrl) : (v.fileUrl || ''),
-        views: Number(v.viewsCount || 0),
+        views: verifiedViewCountsByMedia.get(v.id) || 0,
         likes: likesByMedia.get(v.id) || 0,
         comments: commentsByMedia.get(v.id) || 0,
         shares: sharesByMedia.get(v.id) || 0,
