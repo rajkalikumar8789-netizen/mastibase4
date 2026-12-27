@@ -2,23 +2,31 @@ import { describe, it, expect } from 'vitest';
 import { db, runInDatabaseContext } from '../db';
 import { getPushConfigStatus, dispatchFcmPush } from './fcmPush';
 
+function ensureTestUser(input: Parameters<typeof db.ensureAppUser>[0]) {
+  const user = db.ensureAppUser(input);
+  if (!user) {
+    throw new Error(`Could not ensure test user ${input.userId ?? input.email ?? '(unknown)'}`);
+  }
+  return user;
+}
+
 describe('MastiBase Notification Management & Push System', () => {
   it('broadcasts to all users and individual users, tracks campaigns, and toggles read/unread', () => {
     runInDatabaseContext(() => {
-      const admin = db.ensureAppUser({
+      const admin = ensureTestUser({
         userId: 'usr_admin_test',
         email: 'admin@example.com',
-        name: 'Admin Tester',
+        userName: 'Admin Tester',
       });
-      const userA = db.ensureAppUser({
+      const userA = ensureTestUser({
         userId: 'usr_alice_test',
         email: 'alice@example.com',
-        name: 'Alice',
+        userName: 'Alice',
       });
-      const userB = db.ensureAppUser({
+      const userB = ensureTestUser({
         userId: 'usr_bob_test',
         email: 'bob@example.com',
-        name: 'Bob',
+        userName: 'Bob',
       });
 
       const allRes = db.broadcastNotification({
@@ -49,6 +57,7 @@ describe('MastiBase Notification Management & Push System', () => {
       const aliceNotifs = db.getUserNotifications(userA.id);
       expect(aliceNotifs.length).toBeGreaterThanOrEqual(2);
       const targetNotif = aliceNotifs[0];
+      if (!targetNotif) throw new Error('Expected Alice to receive a notification');
       expect(targetNotif.isRead).toBe(false);
 
       expect(db.markNotificationRead(targetNotif.id, userA.id)).toBe(true);
@@ -70,15 +79,15 @@ describe('MastiBase Notification Management & Push System', () => {
 
   it('triggers automatic story notifications (post, like, reaction, reply) and live follower alerts', () => {
     runInDatabaseContext(() => {
-      const creator = db.ensureAppUser({
+      const creator = ensureTestUser({
         userId: 'usr_creator_1',
         email: 'creator@example.com',
-        name: 'Creator One',
+        userName: 'Creator One',
       });
-      const follower = db.ensureAppUser({
+      const follower = ensureTestUser({
         userId: 'usr_follower_1',
         email: 'follower@example.com',
-        name: 'Follower One',
+        userName: 'Follower One',
       });
 
       db.toggleFollow(follower.id, creator.id, follower.name, creator.name);
@@ -128,10 +137,10 @@ describe('MastiBase Notification Management & Push System', () => {
       expect(cfg.serverPushConfigured).toBe(false);
 
       await runInDatabaseContext(async () => {
-        const user = db.ensureAppUser({
+        const user = ensureTestUser({
           userId: 'usr_push_1',
           email: 'push@example.com',
-          name: 'Push User',
+          userName: 'Push User',
         });
         const tok = db.registerPushToken({
           userId: user.id,
