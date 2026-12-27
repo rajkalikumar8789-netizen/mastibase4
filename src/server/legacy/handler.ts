@@ -190,12 +190,10 @@ function isPublicLegacyRequest(method: string, pathname: string): boolean {
 // verification round-trips across rapid consecutive social actions (disabled in tests).
 const AUTH_VERIFY_CACHE_TTL_MS = 12_000;
 const AUTH_VERIFY_CACHE_MAX = 500;
-const ROLE_MAP_CACHE_TTL_MS = 15_000;
 
 const apiKeyValidityCache = new Map<string, number>();
 const cloudAuthCache = new Map<string, { authUser: any; expires: number }>();
 const firebaseTokenCache = new Map<string, { payload: any; expires: number }>();
-let cachedRoleMapEntry: { value: Record<string, string>; expires: number } | null = null;
 
 function readExpiringEntry<T>(cache: Map<string, { expires: number } & T>, key: string): T | null {
   const hit = cache.get(key);
@@ -212,11 +210,10 @@ function writeBoundedCache<V>(cache: Map<string, V>, key: string, value: V): voi
   cache.set(key, value);
 }
 
-function clearAuthAndRoleCaches(clearRoles = true): void {
+function clearAuthAndRoleCaches(): void {
   apiKeyValidityCache.clear();
   cloudAuthCache.clear();
   firebaseTokenCache.clear();
-  if (clearRoles) cachedRoleMapEntry = null;
 }
 
 function extractCachedBearerAuth(request: Request): PreVerifiedAuthContext {
@@ -500,41 +497,33 @@ async function handleLegacyInContext(request: Request): Promise<Response> {
     lastKnownAppStateUpdatedAt = await commitSnapshot(supabaseAdmin, db.__snapshot(), lastKnownAppStateUpdatedAt);
   };
 
-  const fetchAuthRoleMap = async (): Promise<{ roleMap: Record<string, string> | null; refreshed: boolean }> => {
-    if (!useSupabase || !supabaseAdmin) return { roleMap: null, refreshed: false };
-    if (!isTestRuntimeEnv() && cachedRoleMapEntry && cachedRoleMapEntry.expires > Date.now()) {
-      return { roleMap: cachedRoleMapEntry.value, refreshed: false };
-    }
+  const fetchAuthRoleMap = async (): Promise<Record<string, string> | null> => {
+    if (!useSupabase || !supabaseAdmin) return null;
     try {
       const { data: roleRows, error } = await supabaseAdmin
         .from("user_roles")
         .select("user_id, role");
       if (error) {
         console.error("[MastiBase] Failed to load account roles:", error.message);
-        return { roleMap: {}, refreshed: true };
+        return {};
       }
       const roleByAuthUserId: Record<string, string> = {};
       for (const row of roleRows ?? []) {
         if (row.user_id && row.role) roleByAuthUserId[row.user_id] = row.role;
       }
-      if (!isTestRuntimeEnv()) {
-        cachedRoleMapEntry = { value: roleByAuthUserId, expires: Date.now() + ROLE_MAP_CACHE_TTL_MS };
-      }
-      return { roleMap: roleByAuthUserId, refreshed: true };
+      return roleByAuthUserId;
     } catch (error) {
       console.error("[MastiBase] Failed to load account roles:", error);
-      return { roleMap: {}, refreshed: true };
+      return {};
     }
   };
 
   // Roles are fetched alongside the snapshot and applied after it is hydrated.
   const loadDbStateWithRoles = async (): Promise<{ allowSupabaseWrite: boolean; roleMap: Record<string, string> | null }> => {
     const pendingRoles = fetchAuthRoleMap();
-    const { allowSupabaseWrite, rehydrated } = await loadDbState();
-    const { roleMap, refreshed } = await pendingRoles;
-    if (roleMap && (rehydrated || refreshed)) {
-      db.__applyAuthRoles(roleMap);
-    }
+    const { allowSupabaseWrite } = await loadDbState();
+    const roleMap = await pendingRoles;
+    if (roleMap) db.__applyAuthRoles(roleMap);
     return { allowSupabaseWrite, roleMap };
   };
 
@@ -591,7 +580,7 @@ async function handleLegacyInContext(request: Request): Promise<Response> {
         if (tokenOrKey) {
           // Account and role checks need the full snapshot; only this rare path loads it.
           if (stateLoaded) {
-            const { roleMap } = await fetchAuthRoleMap();
+            const roleMap = await fetchAuthRoleMap();
             if (roleMap) db.__applyAuthRoles(roleMap);
           } else {
             await loadDbStateWithRoles();
@@ -1124,7 +1113,7 @@ async function handleLegacyInContext(request: Request): Promise<Response> {
     }
 
     if (!isReadOnly && (apiPath.startsWith("/api/admin") || apiPath.startsWith("/api/keys") || apiPath.startsWith("/api/auth"))) {
-      clearAuthAndRoleCaches(apiPath.startsWith("/api/admin"));
+      clearAuthAndRoleCaches();
     }
 
     if (db.__dirty) {

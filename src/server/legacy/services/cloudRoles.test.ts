@@ -28,6 +28,9 @@ describe("hosted account role mapping", () => {
     db.__applyAuthRoles({ "auth-role-mapping-test": "admin" });
     expect(db.findUserByIdentifier("usr_role_mapping_test")?.role).toBe("admin");
 
+    db.__applyAuthRoles({});
+    expect(db.findUserByIdentifier("usr_role_mapping_test")?.role).toBe("user");
+
     const saved = db.__snapshot(false).users[0];
     expect(saved).toBeDefined();
     if (!saved) throw new Error("Role-mapping fixture was not saved");
