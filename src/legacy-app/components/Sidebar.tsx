@@ -22,10 +22,11 @@ import {
   Key,
   CheckCircle2,
   Sliders,
-  BarChart3
+  BarChart3,
+  Bell
 } from 'lucide-react';
 
-export type ActiveTab = 'overview' | 'connect' | 'professional' | 'library' | 'upload' | 'social' | 'monetize' | 'wallet' | 'account' | 'payouts' | 'admob' | 'admin' | 'easyconnect' | 'api';
+export type ActiveTab = 'overview' | 'connect' | 'professional' | 'library' | 'upload' | 'social' | 'notifications' | 'monetize' | 'wallet' | 'account' | 'payouts' | 'admob' | 'admin' | 'easyconnect' | 'api';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -116,6 +117,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = isAuthenticated
     ? [
         ...baseNavItems,
+        {
+          id: 'notifications' as ActiveTab,
+          label: 'Notifications Hub',
+          icon: Bell,
+          tag: isAdmin ? 'Send & Push' : 'Push Setup'
+        },
         {
           id: 'admin' as ActiveTab,
           label: 'Admin Console',

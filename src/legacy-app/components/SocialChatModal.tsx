@@ -9,7 +9,7 @@ import {
   UserPlus, UserCheck, Search, Sparkles, Phone, Video, Mail, 
   Shield, Check, ArrowRight, CornerDownRight, Bell, DollarSign,
   Wallet, IndianRupee, TrendingUp, ArrowUpRight, Clock, CheckCircle2,
-  AlertCircle, RefreshCw, Trash2
+  AlertCircle, RefreshCw, Trash2, Camera, Radio, Megaphone
 } from 'lucide-react';
 
 interface SocialChatModalProps {
@@ -1405,6 +1405,9 @@ export const SocialChatModal: React.FC<SocialChatModalProps> = ({
                           {notif.type === 'video_call' && <Video className="w-3.5 h-3.5 text-purple-400" />}
                           {notif.type === 'audio_call' && <Phone className="w-3.5 h-3.5 text-emerald-400" />}
                           {notif.type === 'monetization' && <IndianRupee className="w-3.5 h-3.5 text-emerald-400" />}
+                          {notif.type === 'story' && <Camera className="w-3.5 h-3.5 text-pink-400" />}
+                          {notif.type === 'live' && <Radio className="w-3.5 h-3.5 text-red-400" />}
+                          {notif.type === 'admin' && <Megaphone className="w-3.5 h-3.5 text-amber-400" />}
                           {notif.type === 'system' && <Sparkles className="w-3.5 h-3.5 text-amber-400" />}
                         </>
                       );
@@ -1421,6 +1424,14 @@ export const SocialChatModal: React.FC<SocialChatModalProps> = ({
                           <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-slate-950 border border-slate-700 flex items-center justify-center shadow">
                             {typeIcon}
                           </span>
+                        </div>
+                      ) : notif.type === 'admin' ? (
+                        <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 bg-slate-900 border border-amber-500/30 p-1 overflow-hidden">
+                          <img
+                            src="/notification-icon.png"
+                            alt="Masti Video"
+                            className="w-full h-full object-contain"
+                          />
                         </div>
                       ) : (
                         <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 bg-slate-900 border border-slate-800">
@@ -1455,6 +1466,13 @@ export const SocialChatModal: React.FC<SocialChatModalProps> = ({
                       <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
                         {notif.message}
                       </p>
+                      {(notif.imageUrl || notif.mediaThumbnail) && (
+                        <img
+                          src={notif.imageUrl || notif.mediaThumbnail}
+                          alt="Notification attachment"
+                          className="mt-2 max-h-40 rounded-xl border border-slate-800 object-cover"
+                        />
+                      )}
                       <div className="flex flex-wrap items-center gap-3 mt-2 text-[10px] font-mono text-indigo-300">
                         {notif.actorName && (
                           <span>
