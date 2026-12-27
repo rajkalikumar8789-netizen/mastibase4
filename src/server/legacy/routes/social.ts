@@ -3,7 +3,64 @@ import { Router, Request, Response } from '../shims/express';
 import { toPublicFollowEntry } from '../services/followList';
 import { db, SELF_TARGET_ADMIN_ERROR } from '../db';
 import { AuthenticatedRequest, authenticate, getTrustedBaseUrl, normalizeMediaBaseUrl, optionalAuth, requireAdmin, signUploadUrlPath } from '../middleware/auth';
+import multer from '../shims/multer';
+import path from 'pathe';
+import fs from '../shims/fs';
 import { buildQualityOptions } from '../services/videoQuality';
+import { dispatchFcmPush, getPushConfigStatus } from '../services/fcmPush';
+import { validateSafeAssetUrl } from '../services/urlSafety';
+import { resolveContainedPath, sanitizeUploadFilename, validateUploadedFileBytes } from '../services/uploadSafety';
+
+const NOTIF_UPLOADS_DIR = path.resolve('/tmp', 'mastibase-uploads');
+if (!fs.existsSync(NOTIF_UPLOADS_DIR)) {
+  fs.mkdirSync(NOTIF_UPLOADS_DIR, { recursive: true });
+}
+const MAX_NOTIF_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB PNG/JPG limit
+const notifImageStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, NOTIF_UPLOADS_DIR),
+  filename: (_req, file, cb) => {
+    const rawName = String(file.originalname || 'notif.png').toLowerCase();
+    const fallbackExt = rawName.endsWith('.jpg') || rawName.endsWith('.jpeg') ? '.jpg' : '.png';
+    cb(null, sanitizeUploadFilename(file.originalname || `notif${fallbackExt}`, 'notif', fallbackExt));
+  },
+});
+const notifImageUpload = multer({
+  storage: notifImageStorage,
+  limits: { fileSize: MAX_NOTIF_IMAGE_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const mime = String(file.mimetype || '').toLowerCase();
+    const name = String(file.originalname || '').toLowerCase();
+    const isPngJpgMime = mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg';
+    const isPngJpgExt = /\.(png|jpe?g)$/.test(name);
+    if (!isPngJpgMime || !isPngJpgExt) {
+      return cb(new Error('Only PNG and JPG/JPEG images are allowed for notifications.'));
+    }
+    cb(null, true);
+  },
+});
+
+function sanitizeNotificationImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/uploads/')) return trimmed;
+  const check = validateSafeAssetUrl(trimmed);
+  return check.ok ? trimmed : undefined;
+}
+
+function sanitizeActionUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, 300);
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString().slice(0, 500);
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 const router = Router();
 
@@ -1002,6 +1059,9 @@ const ALLOWED_NOTIFICATION_TYPES = new Set([
   'save',
   'video_call',
   'audio_call',
+  'story',
+  'live',
+  'admin',
 ]);
 
 const SOCIAL_ENGAGEMENT_NOTIF_TYPES = new Set([
@@ -1013,11 +1073,16 @@ const SOCIAL_ENGAGEMENT_NOTIF_TYPES = new Set([
   'save',
   'video_call',
   'audio_call',
+  'story',
+  'live',
 ]);
 
 function normalizeNotificationType(raw?: unknown) {
   const val = String(raw || '').trim().toLowerCase();
   if (ALLOWED_NOTIFICATION_TYPES.has(val)) return val as any;
+  if (val.includes('story')) return 'story';
+  if (val.includes('live')) return 'live';
+  if (val.includes('admin') || val.includes('announce') || val.includes('broadcast')) return 'admin';
   if (val.includes('like') || val === 'heart' || val === 'reaction') return 'like';
   if (val.includes('comment') || val === 'reply' || val === 'mention' || val === 'tag') return 'comment';
   if (val.includes('follow') || val.includes('subscribe')) return 'follow';
@@ -1118,6 +1183,281 @@ router.post('/notifications/read/:notificationId', authenticate, (req: Authentic
     return res.json({ success: updated, message: updated ? 'Marked read' : 'Notification not found' });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message || 'Failed to mark notification read' });
+  }
+});
+
+// Mark single notification as unread (owner or admin)
+router.post('/notifications/unread/:notificationId', authenticate, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { notificationId } = req.params;
+    const { userId } = getRequester(req);
+    const isAdmin = req.user?.role === 'admin';
+    const updated = db.markNotificationUnread(notificationId, userId, isAdmin);
+    return res.json({ success: updated, message: updated ? 'Marked unread' : 'Notification not found' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to mark notification unread' });
+  }
+});
+
+// Admin-only: Notification statistics + Push device token counts
+router.get('/notifications/stats', authenticate, requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const stats = db.getNotificationStats();
+    const pushConfig = getPushConfigStatus();
+    return res.json({ success: true, data: { ...stats, pushConfig } });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to load notification stats' });
+  }
+});
+
+// Admin-only: Broadcast campaign history
+router.get('/notifications/campaigns', authenticate, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const baseUrl = getTrustedBaseUrl(req);
+    const campaigns = db.getNotificationCampaigns(baseUrl);
+    return res.json({ success: true, count: campaigns.length, data: campaigns });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to load notification campaigns' });
+  }
+});
+
+// Admin-only: Upload PNG/JPG banner image for notifications (stored via existing /uploads/ storage)
+router.post('/notifications/upload-image', authenticate, requireAdmin, notifImageUpload.single('file'), (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const file = (req as any).file;
+    if (!file || !file.filename) {
+      return res.status(400).json({ success: false, error: 'Please select a PNG or JPG image file (max 5 MB).' });
+    }
+    const relativeUrl = `/uploads/${encodeURIComponent(file.filename)}`;
+    const baseUrl = getTrustedBaseUrl(req);
+    return res.status(201).json({
+      success: true,
+      data: {
+        filename: file.filename,
+        url: relativeUrl,
+        fullUrl: baseUrl ? `${baseUrl}${relativeUrl}` : relativeUrl,
+        size: file.size || 0,
+        mimeType: file.mimetype || 'image/png',
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to save notification image.' });
+  }
+});
+
+// Admin-only: Send notification to All Users, Individual User, or Selected Users (+ optional real FCM push)
+router.post('/notifications/broadcast', authenticate, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 1000) : '';
+    if (!title || !message) {
+      return res.status(400).json({ success: false, error: 'Title and message are required.' });
+    }
+
+    const rawAudience = String(body.audience || body.target || 'all').toLowerCase();
+    const audience: 'all' | 'individual' | 'multiple' =
+      rawAudience === 'individual' || rawAudience === 'single'
+        ? 'individual'
+        : rawAudience === 'multiple' || rawAudience === 'selected'
+        ? 'multiple'
+        : 'all';
+
+    const recipientIds: string[] = Array.isArray(body.recipientIds)
+      ? body.recipientIds.map((id: any) => String(id || '').trim()).filter(Boolean)
+      : body.recipientId
+      ? [String(body.recipientId).trim()]
+      : [];
+
+    if (audience !== 'all' && recipientIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'Select at least one recipient user.' });
+    }
+
+    const notifType = normalizeNotificationType(body.type || 'admin');
+    const safeImageUrl = sanitizeNotificationImageUrl(body.imageUrl || body.mediaThumbnail);
+    const safeActionUrl = sanitizeActionUrl(body.actionUrl);
+    const sendPush = body.sendPush !== false;
+    const baseUrl = getTrustedBaseUrl(req);
+
+    const { campaign, recipientIds: resolvedRecipientIds } = db.broadcastNotification({
+      audience,
+      recipientIds,
+      title,
+      message,
+      type: notifType,
+      imageUrl: safeImageUrl,
+      actionUrl: safeActionUrl,
+      senderId: req.user!.id,
+      senderName: req.user!.name || 'MastiBase Admin',
+      senderAvatar: (req.user as any)?.avatarUrl || '',
+      pushRequested: sendPush,
+    });
+
+    if (resolvedRecipientIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'No matching recipients found.' });
+    }
+
+    let pushResult: any = {
+      configured: getPushConfigStatus().serverPushConfigured,
+      attempted: 0,
+      sent: 0,
+      failed: 0,
+      status: 'skipped',
+      invalidTokens: [],
+      message: 'Push dispatch skipped by admin option.',
+    };
+
+    if (sendPush) {
+      const targetTokens =
+        audience === 'all' ? db.getAllPushTokens() : db.getPushTokensForUsers(resolvedRecipientIds);
+      pushResult = await dispatchFcmPush(
+        targetTokens,
+        {
+          title,
+          body: message,
+          imageUrl: safeImageUrl,
+          type: notifType,
+          campaignId: campaign.id,
+          actionUrl: safeActionUrl,
+        },
+        baseUrl
+      );
+      if (Array.isArray(pushResult.invalidTokens) && pushResult.invalidTokens.length > 0) {
+        db.removeInvalidPushTokens(pushResult.invalidTokens);
+      }
+      db.updateCampaignPushResult(campaign.id, {
+        pushStatus: pushResult.status,
+        pushSentCount: pushResult.sent,
+        pushFailedCount: pushResult.failed,
+        pushMessage: pushResult.message,
+      });
+    }
+
+    const { invalidTokens: _omit, ...safePushSummary } = pushResult;
+    return res.status(201).json({
+      success: true,
+      data: {
+        campaign: {
+          ...campaign,
+          imageUrl: campaign.imageUrl && baseUrl ? normalizeMediaBaseUrl(campaign.imageUrl, baseUrl) : campaign.imageUrl,
+          pushStatus: sendPush ? pushResult.status : 'skipped',
+          pushSentCount: pushResult.sent,
+          pushFailedCount: pushResult.failed,
+          pushMessage: pushResult.message,
+        },
+        inAppSent: resolvedRecipientIds.length,
+        push: safePushSummary,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to broadcast notification.' });
+  }
+});
+
+// ---------------- FCM PUSH TOKEN & CONFIG ENDPOINTS ---------------- //
+
+// Authenticated: non-secret push configuration status (never returns private keys)
+router.get('/push/config', authenticate, (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const config = getPushConfigStatus();
+    return res.json({ success: true, data: config });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to check push config' });
+  }
+});
+
+// Authenticated: register a real FCM Web Push or Android/iOS Native device token
+router.post('/push/register', authenticate, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    if (!token || token.length < 20 || token.length > 4096) {
+      return res.status(400).json({ success: false, error: 'A valid FCM device token is required.' });
+    }
+    const rawPlatform = String(body.platform || 'web').toLowerCase();
+    const platform = rawPlatform === 'android' ? 'android' : rawPlatform === 'ios' ? 'ios' : 'web';
+    const deviceLabel = typeof body.deviceLabel === 'string' ? body.deviceLabel.trim().slice(0, 100) : undefined;
+    const userAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 200) : undefined;
+
+    const saved = db.registerPushToken({
+      userId: req.user!.id,
+      token,
+      platform,
+      deviceLabel,
+      userAgent,
+    });
+    return res.status(201).json({
+      success: true,
+      data: {
+        id: saved.id,
+        userId: saved.userId,
+        platform: saved.platform,
+        deviceLabel: saved.deviceLabel,
+        tokenPreview: `${saved.token.slice(0, 12)}...${saved.token.slice(-6)}`,
+        enabled: saved.enabled,
+        updatedAt: saved.updatedAt,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to register push token' });
+  }
+});
+
+// Authenticated: unregister own device token (or admin can remove by token/id)
+router.post('/push/unregister', authenticate, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tokenOrId = String(req.body?.token || req.body?.id || '').trim();
+    if (!tokenOrId) {
+      return res.status(400).json({ success: false, error: 'token or id is required.' });
+    }
+    const removed = db.unregisterPushToken(tokenOrId, req.user!.id, req.user?.role === 'admin');
+    return res.json({ success: removed, message: removed ? 'Device token removed.' : 'Token not found.' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to remove push token' });
+  }
+});
+
+// Authenticated: list caller's own registered devices (masked tokens)
+router.get('/push/tokens', authenticate, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const own = db.getUserPushTokens(req.user!.id).map(t => ({
+      id: t.id,
+      userId: t.userId,
+      platform: t.platform,
+      deviceLabel: t.deviceLabel,
+      tokenPreview: `${t.token.slice(0, 12)}...${t.token.slice(-6)}`,
+      enabled: t.enabled,
+      updatedAt: t.updatedAt,
+    }));
+    const stats = req.user?.role === 'admin' ? db.getNotificationStats().pushTokensByPlatform : undefined;
+    return res.json({ success: true, count: own.length, data: own, ...(stats ? { byPlatform: stats } : {}) });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to load push tokens' });
+  }
+});
+
+// Authenticated: send a real FCM test push to the caller's own registered devices
+router.post('/push/test', authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tokens = db.getUserPushTokens(req.user!.id);
+    const baseUrl = getTrustedBaseUrl(req);
+    const result = await dispatchFcmPush(
+      tokens,
+      {
+        title: String(req.body?.title || 'MastiBase Test Notification').slice(0, 120),
+        body: String(req.body?.message || 'Push notifications are connected to your device!').slice(0, 300),
+        type: 'admin',
+        actionUrl: '/',
+      },
+      baseUrl
+    );
+    if (result.invalidTokens.length > 0) {
+      db.removeInvalidPushTokens(result.invalidTokens);
+    }
+    const { invalidTokens: _omit, ...safeSummary } = result;
+    return res.json({ success: result.configured && result.sent > 0, data: safeSummary });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Test push failed' });
   }
 });
 
@@ -1340,6 +1680,9 @@ router.post(['/notifications/create', '/notifications', '/notifications/push'], 
       }
     }
 
+    const safeImg = sanitizeNotificationImageUrl(body.imageUrl || body.mediaThumbnail);
+    const safeAction = sanitizeActionUrl(body.actionUrl);
+
     const notif = db.createNotification({
       userId: targetId,
       userEmail: rawTargetEmail || resolvedTargetUser?.email,
@@ -1352,7 +1695,9 @@ router.post(['/notifications/create', '/notifications', '/notifications/push'], 
       title: finalTitle,
       message: finalMessage,
       mediaId: body.mediaId,
-      mediaThumbnail: body.mediaThumbnail,
+      mediaThumbnail: safeImg,
+      imageUrl: safeImg,
+      actionUrl: safeAction,
       allowSelf: true
     });
 

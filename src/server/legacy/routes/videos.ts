@@ -1603,6 +1603,55 @@ router.post('/social/live/:videoId/count', authenticate, (req: AuthenticatedRequ
   }
 });
 
+// Active live streams list
+router.get('/social/live/active', optionalAuth, (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const sessions = db.getActiveLiveSessions();
+    return res.json({ success: true, count: sessions.length, data: sessions });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Start a live stream session and automatically notify all followers
+router.post('/social/live/start', authenticate, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const title = String(body.title || `${req.user!.name || 'Creator'} is LIVE!`).trim().slice(0, 120);
+    const thumbnailUrl = typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl.trim() : undefined;
+    const videoId = typeof body.videoId === 'string' ? body.videoId.trim() : undefined;
+
+    const { session, notifiedFollowers } = db.startLiveSession({
+      hostId: req.user!.id,
+      hostName: req.user!.name || 'Masti Creator',
+      hostAvatar: (req.user as any)?.avatarUrl || '',
+      videoId,
+      title,
+      thumbnailUrl,
+    });
+    return res.status(201).json({
+      success: true,
+      data: session,
+      notifiedFollowersCount: notifiedFollowers.length,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to start live session' });
+  }
+});
+
+// End a live stream session (host or admin only)
+router.post('/social/live/:sessionId/end', authenticate, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const ended = db.endLiveSession(req.params.sessionId, req.user!.id, req.user?.role === 'admin');
+    if (!ended) {
+      return res.status(404).json({ success: false, error: 'Live session not found or access denied' });
+    }
+    return res.json({ success: true, data: ended });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to end live session' });
+  }
+});
+
 // ==========================================
 // 9. NOTIFICATIONS (Strictly Owner-Isolated & Persistent Until Deleted)
 // ==========================================
@@ -1618,6 +1667,9 @@ const ALLOWED_VIDEO_NOTIF_TYPES = new Set([
   'save',
   'video_call',
   'audio_call',
+  'story',
+  'live',
+  'admin',
 ]);
 
 function resolveNotificationOwnerId(req: AuthenticatedRequest): string {
