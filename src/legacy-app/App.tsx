@@ -10,6 +10,8 @@ import { MediaLibrary } from './components/MediaLibrary.js';
 import { UploadHub } from './components/UploadHub.js';
 import { ConnectHub } from './components/ConnectHub.js';
 import { AdminConsole } from './components/AdminConsole.js';
+import { NotificationManagerPanel } from './components/NotificationManagerPanel.js';
+import { subscribeForegroundMessages } from '../lib/firebaseMessaging';
 import { UserLoginDisplay } from './components/UserLoginDisplay.js';
 import { WalletAndPayoutsHub } from './components/WalletAndPayoutsHub.js';
 import { WithdrawalRequests } from './components/WithdrawalRequests.js';
@@ -116,6 +118,22 @@ function MainLayout() {
     window.addEventListener('masti_server_url_changed', handleUrlChange);
     return () => window.removeEventListener('masti_server_url_changed', handleUrlChange);
   }, [isAuthenticated, fetchMedia]);
+
+  // Listen for foreground Firebase Cloud Messaging push payloads
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isAuthenticated) return;
+    let unsubscribe: (() => void) | undefined;
+    subscribeForegroundMessages((payload) => {
+      const notifTitle = payload?.notification?.title || payload?.data?.title || 'New Notification';
+      const notifBody = payload?.notification?.body || payload?.data?.body || '';
+      showToast('info', notifTitle, notifBody);
+    }).then((unsub) => {
+      unsubscribe = unsub;
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, [isAuthenticated, showToast]);
 
   const qualityStats = useMemo(() => countVideoQualityStats(media, user), [media, user]);
 
@@ -376,6 +394,26 @@ function MainLayout() {
             {activeTab === 'payouts' && <WithdrawalRequests />}
 
             {activeTab === 'account' && <UserLoginDisplay />}
+
+            {activeTab === 'notifications' && (
+              isAuthenticated ? (
+                <NotificationManagerPanel />
+              ) : (
+                <div className="max-w-xl mx-auto p-6 sm:p-8 bg-slate-900 border border-indigo-500/30 rounded-3xl text-center space-y-5 mt-4">
+                  <h3 className="text-xl font-black text-white">Sign In Required</h3>
+                  <p className="text-xs sm:text-sm text-slate-400">
+                    Sign in to access Notifications Hub & Push Notification settings.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAuth('login')}
+                    className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                </div>
+              )
+            )}
 
             {activeTab === 'admin' && (
               isAuthenticated ? (

@@ -36,6 +36,9 @@ export interface NotificationSettings {
   follows?: boolean;
   directMessages?: boolean;
   monetization?: boolean;
+  stories?: boolean;
+  live?: boolean;
+  announcements?: boolean;
 }
 
 export interface User {
@@ -217,6 +220,21 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export type NotificationType =
+  | 'like'
+  | 'comment'
+  | 'follow'
+  | 'share'
+  | 'chat'
+  | 'monetization'
+  | 'system'
+  | 'save'
+  | 'video_call'
+  | 'audio_call'
+  | 'story'
+  | 'live'
+  | 'admin';
+
 export interface Notification {
   id: string;
   userId: string; // recipient MastiBase userId
@@ -226,13 +244,67 @@ export interface Notification {
   actorId: string;
   actorName: string;
   actorAvatar?: string;
-  type: 'like' | 'comment' | 'follow' | 'share' | 'chat' | 'monetization' | 'system' | 'save' | 'video_call' | 'audio_call';
+  type: NotificationType;
   title: string;
   message: string;
   mediaId?: string;
   mediaThumbnail?: string;
+  imageUrl?: string;
+  campaignId?: string;
+  actionUrl?: string;
   isRead: boolean;
+  readAt?: string;
   createdAt: string;
+}
+
+export type PushPlatform = 'web' | 'android' | 'ios';
+
+export interface PushDeviceToken {
+  id: string;
+  userId: string;
+  token: string;
+  platform: PushPlatform;
+  deviceLabel?: string;
+  userAgent?: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastSentAt?: string;
+  lastError?: string;
+}
+
+export interface NotificationCampaign {
+  id: string;
+  title: string;
+  message: string;
+  type: NotificationType;
+  imageUrl?: string;
+  actionUrl?: string;
+  audience: 'all' | 'individual' | 'multiple';
+  recipientIds: string[];
+  recipientCount: number;
+  senderId: string;
+  senderName: string;
+  pushRequested: boolean;
+  pushStatus: 'sent' | 'partial' | 'failed' | 'not_configured' | 'no_tokens' | 'skipped';
+  pushSentCount: number;
+  pushFailedCount: number;
+  pushMessage?: string;
+  createdAt: string;
+}
+
+export interface LiveSession {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostAvatar?: string;
+  videoId?: string;
+  title: string;
+  thumbnailUrl?: string;
+  isLive: boolean;
+  startedAt: string;
+  endedAt?: string;
+  notifiedFollowersCount: number;
 }
 
 export interface SearchHistoryItem {
